@@ -17,6 +17,7 @@ import { getProjectById } from '../../data/queries/projects';
 import type { Item, Package, StockType } from '../../types/entities';
 import { formatCurrency } from '../../utils/format';
 import { parsePackageQrValue } from '../../utils/qr';
+import { decodeQrFromImageData } from '../../utils/qr-image';
 
 const SCANNER_ID = 'package-qr-reader';
 
@@ -32,6 +33,7 @@ export default function QrScanPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const stopScanner = useCallback(async () => {
     const scanner = scannerRef.current;
@@ -184,6 +186,48 @@ export default function QrScanPage() {
     }
   };
 
+  const handleImageUpload = async (file: File) => {
+    setError('');
+    setMessage('');
+
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('Failed to load image.'));
+        image.src = url;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      if (!context) {
+        setError('Unable to read the uploaded image.');
+        return;
+      }
+      context.drawImage(image, 0, 0);
+      const imageData = context.getImageData(0, 0, image.width, image.height);
+      const code = decodeQrFromImageData(imageData.data, imageData.width, imageData.height);
+
+      URL.revokeObjectURL(url);
+
+      if (!code) {
+        setError('No QR code found in the uploaded image.');
+        return;
+      }
+
+      loadPackageByQrValue(code);
+    } catch (reason) {
+      URL.revokeObjectURL(url);
+      setError(
+        reason instanceof Error ? reason.message : 'Unable to read the uploaded image.',
+      );
+    }
+  };
+
   useEffect(
     () => () => {
       const scanner = scannerRef.current;
@@ -305,7 +349,7 @@ export default function QrScanPage() {
                 <div className="alert alert-warning py-2 small">{cameraError}</div>
               ) : null}
 
-              <div className="d-flex gap-2">
+              <div className="d-flex gap-2 mb-3">
                 <button
                   className="btn btn-primary flex-grow-1"
                   type="button"
@@ -323,6 +367,28 @@ export default function QrScanPage() {
                 >
                   Stop
                 </button>
+              </div>
+
+              <div className="d-flex gap-2 mb-3">
+                <button
+                  className="btn btn-outline-primary flex-grow-1"
+                  type="button"
+                  onClick={() => void imageInputRef.current?.click()}
+                  data-testid="upload-qr-image"
+                >
+                  <i className="bi bi-cloud-arrow-up me-1" /> Upload QR Image
+                </button>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  data-testid="upload-qr-file"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void handleImageUpload(file);
+                  }}
+                />
               </div>
 
               <hr />

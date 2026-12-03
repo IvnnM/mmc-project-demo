@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import QRCode from 'qrcode';
 
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
@@ -367,4 +368,31 @@ test('Viewer is read-only, persists after refresh, and write routes are guarded'
   await expect(
     page.getByRole('heading', { name: 'Invalid or missing confirmation link' }),
   ).toBeVisible();
+});
+
+test('upload QR image loads package and records stock in', async ({ page }) => {
+  await createProjectWithInventory(page);
+
+  const qrDataUrl = await QRCode.toDataURL('PKG-1');
+  const base64 = qrDataUrl.split(',')[1];
+  const buffer = Buffer.from(base64, 'base64');
+
+  await page.getByRole('link', { name: 'Scan Package' }).click();
+  await expect(page.getByRole('heading', { name: 'Scan Package QR' })).toBeVisible();
+
+  await page.getByTestId('upload-qr-file').setInputFiles({
+    name: 'package-qr.png',
+    mimeType: 'image/png',
+    buffer,
+  });
+
+  await expect(page.getByRole('heading', { name: 'Package #1' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /Cement/ })).toBeVisible();
+
+  await page.getByTestId('stock-type').selectOption('IN');
+  await page.getByTestId('stock-package-count').fill('2');
+  await page.getByTestId('stock-reference').fill('UPLOAD-1');
+  await page.getByTestId('record-stock').click();
+  await expect(page.getByText(/Stock in recorded for/)).toBeVisible();
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('200');
 });
