@@ -6,6 +6,7 @@ import { QrCodePanel } from '../../components/QrCodePanel';
 import { addItem, deleteItem, getItems } from '../../data/queries/items';
 import { addPackage, deletePackage, getPackages } from '../../data/queries/packages';
 import { getProjectById } from '../../data/queries/projects';
+import { getStockOnHand } from '../../data/queries/stockTransactions';
 import { useDraftForm } from '../../hooks/useDraftForm';
 import type { Item, Package, Project } from '../../types/entities';
 import { clearDraft, draftKeys } from '../../utils/drafts';
@@ -365,7 +366,8 @@ export default function PackagesPage() {
                       <thead>
                         <tr>
                           <th>Item</th>
-                          <th className="text-end">Qty</th>
+                          <th className="text-end">Qty / Package</th>
+                          <th className="text-end">On Hand</th>
                           <th className="text-end">Unit Cost</th>
                           {canWrite ? <th className="text-end">Action</th> : null}
                         </tr>
@@ -378,6 +380,7 @@ export default function PackagesPage() {
                               <div className="small text-muted">{item.unit}</div>
                             </td>
                             <td className="text-end">{item.quantity}</td>
+                            <td className="text-end">{getStockOnHand(item.id)}</td>
                             <td className="text-end">{formatCurrency(item.unitCost)}</td>
                             {canWrite ? (
                               <td className="text-end">
@@ -448,7 +451,7 @@ export default function PackagesPage() {
                         </div>
                         <div className="col-6">
                           <label className="form-label small" htmlFor="item-quantity">
-                            Quantity
+                            Qty / Package
                           </label>
                           <input
                             id="item-quantity"

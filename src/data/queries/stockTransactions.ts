@@ -11,6 +11,14 @@ export interface StockTransactionInput {
   reference: string;
 }
 
+export interface PackageStockTransactionInput {
+  projectId: number;
+  packageId: number;
+  packageCount: number;
+  type: StockType;
+  reference: string;
+}
+
 export function getStockTransactions(
   filters: { projectId?: number; packageId?: number; itemId?: number } = {},
 ): StockTransaction[] {
@@ -33,6 +41,16 @@ export function getStockTransactions(
   return transactions.sort((a, b) => b.id - a.id);
 }
 
+export function getStockOnHand(itemId: number): number {
+  return getCollection<StockTransaction>('stockTransactions')
+    .filter((transaction) => transaction.itemId === itemId)
+    .reduce(
+      (total, transaction) =>
+        total + (transaction.type === 'IN' ? transaction.quantity : -transaction.quantity),
+      0,
+    );
+}
+
 export function addStockTransaction(input: StockTransactionInput): StockTransaction {
   if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
     throw new Error('Transaction quantity must be greater than zero.');
@@ -42,9 +60,9 @@ export function addStockTransaction(input: StockTransactionInput): StockTransact
     const packageRecord = getPackageById(input.packageId);
     if (!packageRecord) throw new Error('Package not found.');
 
-    const items = getCollection<Item>('items');
-    const itemIndex = items.findIndex((item) => item.id === input.itemId);
-    const item = items[itemIndex];
+    const item = getCollection<Item>('items').find(
+      (itemRecord) => itemRecord.id === input.itemId,
+    );
     if (!item) throw new Error('Item not found.');
     if (
       packageRecord.projectId !== input.projectId ||
@@ -54,16 +72,14 @@ export function addStockTransaction(input: StockTransactionInput): StockTransact
       throw new Error('Project, package, and item references are inconsistent.');
     }
 
-    if (input.type === 'OUT' && item.quantity < input.quantity) {
-      throw new Error('Insufficient stock for this stock-out transaction.');
+    if (input.type === 'OUT') {
+      const onHand = getStockOnHand(item.id);
+      if (onHand < input.quantity) {
+        throw new Error(
+          `Insufficient stock for ${item.name}. Only ${onHand} ${item.unit} available.`,
+        );
+      }
     }
-
-    const nextQuantity =
-      input.type === 'IN'
-        ? item.quantity + input.quantity
-        : item.quantity - input.quantity;
-    items[itemIndex] = { ...item, quantity: nextQuantity };
-    saveCollection('items', items);
 
     const transactions = getCollection<StockTransaction>('stockTransactions');
     const transaction: StockTransaction = {
@@ -78,5 +94,69 @@ export function addStockTransaction(input: StockTransactionInput): StockTransact
     };
     saveCollection('stockTransactions', [...transactions, transaction]);
     return transaction;
+  });
+}
+
+export function addPackageStockTransactions(
+  input: PackageStockTransactionInput,
+): StockTransaction[] {
+  if (!Number.isInteger(input.packageCount) || input.packageCount <= 0) {
+    throw new Error('Number of packages must be a positive whole number.');
+  }
+
+  return runTransaction(() => {
+    const packageRecord = getPackageById(input.packageId);
+    if (!packageRecord) throw new Error('Package not found.');
+    if (packageRecord.projectId !== input.projectId) {
+      throw new Error('Project and package references are inconsistent.');
+    }
+
+    const items = getCollection<Item>('items').filter(
+      (item) => item.packageId === packageRecord.id,
+    );
+    if (items.length === 0) {
+      throw new Error('This package has no items.');
+    }
+
+    const movements = items
+      .map((item) => ({
+        item,
+        quantity: item.quantity * input.packageCount,
+      }))
+      .filter((movement) => movement.quantity > 0);
+
+    if (movements.length === 0) {
+      throw new Error('This package has no item quantities to move.');
+    }
+
+    for (const movement of movements) {
+      if (input.type === 'OUT') {
+        const onHand = getStockOnHand(movement.item.id);
+        if (onHand < movement.quantity) {
+          throw new Error(
+            `Insufficient stock for ${movement.item.name}. Need ${movement.quantity} ${movement.item.unit}, only ${onHand} available.`,
+          );
+        }
+      }
+    }
+
+    const transactions = getCollection<StockTransaction>('stockTransactions');
+    let transactionId = nextId(transactions);
+    const createdAt = new Date().toISOString();
+    const reference = input.reference.trim();
+    const newTransactions: StockTransaction[] = movements.map((movement) => ({
+      id: transactionId++,
+      projectId: packageRecord.projectId,
+      packageId: packageRecord.id,
+      itemId: movement.item.id,
+      type: input.type,
+      quantity: movement.quantity,
+      packageCount: input.packageCount,
+      reference,
+      createdAt,
+    }));
+
+    saveCollection('stockTransactions', [...transactions, ...newTransactions]);
+    return newTransactions;
   });
 }

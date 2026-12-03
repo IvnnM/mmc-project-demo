@@ -195,7 +195,8 @@ export default function QrConfirmPage() {
                 <h2 className="h6">Confirm this delivery</h2>
                 <p className="text-muted small">
                   Attach a photo showing the delivered package, then confirm. The delivery
-                  status changes only after the photo is saved successfully.
+                  status changes only after the photo is saved successfully, and the package
+                  items are deducted from on-hand stock.
                 </p>
 
                 {error ? <div className="alert alert-danger py-2 small">{error}</div> : null}

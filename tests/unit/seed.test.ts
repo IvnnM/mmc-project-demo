@@ -6,7 +6,7 @@ import {
   INITIAL_DATA_KEY,
   restoreInitialData,
 } from '../../src/data/seed';
-import type { Item, Package, Project } from '../../src/types/entities';
+import type { Delivery, Item, Package, Project } from '../../src/types/entities';
 import { installMemoryStorage } from './helpers';
 
 const existingProject: Project = {
@@ -87,12 +87,12 @@ describe('initial data baseline', () => {
       packages
         .filter((packageRecord) => packageRecord.projectId === project2?.id)
         .map((packageRecord) => packageRecord.num),
-    ).toEqual(expect.arrayContaining([200, 201, 202]));
+    ).toEqual(expect.arrayContaining([200, 2, 202]));
     expect(
       packages
         .filter((packageRecord) => packageRecord.projectId === project3?.id)
         .map((packageRecord) => packageRecord.num),
-    ).toEqual(expect.arrayContaining([1, 2]));
+    ).toEqual(expect.arrayContaining([1, 201]));
     expect(items.filter((item) => item.projectId === project2?.id)).toHaveLength(6);
     expect(items.filter((item) => item.projectId === project3?.id)).toHaveLength(4);
 
@@ -105,5 +105,106 @@ describe('initial data baseline', () => {
 
     expect(getCollection('packages')).toHaveLength(7);
     expect(getCollection('items')).toHaveLength(13);
+  });
+
+  it('migrates version 2 seeded deliveries to Project 3 without wiping existing data', () => {
+    const legacyDeliveries: Delivery[] = [
+      {
+        id: 1,
+        projectId: 1,
+        deliveryNo: 'DEL-01-001',
+        expectedDate: '2024-03-15',
+        status: 'Delivered',
+        packageIds: [1, 2],
+        qrCode: 'http://localhost/#/confirm?deliveryId=1&token=seed-token-1',
+        confirmationToken: 'seed-token-1',
+      },
+      {
+        id: 2,
+        projectId: 2,
+        deliveryNo: 'DEL-02-001',
+        expectedDate: '2024-04-01',
+        status: 'Pending',
+        packageIds: [3],
+        qrCode: 'http://localhost/#/confirm?deliveryId=2&token=seed-token-2',
+        confirmationToken: 'seed-token-2',
+      },
+    ];
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', INITIAL_DATA.packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', legacyDeliveries);
+    localStorage.setItem(
+      INITIAL_DATA_KEY,
+      JSON.stringify({
+        projects: INITIAL_DATA.projects,
+        packages: INITIAL_DATA.packages,
+        items: INITIAL_DATA.items,
+        deliveries: legacyDeliveries,
+        stockTransactions: [],
+      }),
+    );
+    localStorage.setItem('pgd:seed:v1:version', '2');
+
+    ensureInitialData();
+
+    const migrated = getCollection<Delivery>('deliveries');
+    expect(migrated).toEqual([
+      expect.objectContaining({
+        id: 1,
+        projectId: 3,
+        deliveryNo: 'DEL-03-001',
+        packageIds: [6],
+      }),
+      expect.objectContaining({
+        id: 2,
+        projectId: 3,
+        deliveryNo: 'DEL-03-002',
+        packageIds: [7],
+      }),
+    ]);
+
+    clearAllData();
+    restoreInitialData();
+
+    expect(getCollection<Delivery>('deliveries').every((d) => d.projectId === 3)).toBe(true);
+  });
+
+  it('migrates version 3 package numbers so DEL-03-002 package is 201 and Project 2 package 4 is 2', () => {
+    const v3Packages = INITIAL_DATA.packages.map((pkg) => {
+      if (pkg.id === 4) return { ...pkg, num: 201 };
+      if (pkg.id === 7) return { ...pkg, num: 2 };
+      return { ...pkg };
+    });
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', v3Packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', INITIAL_DATA.deliveries);
+    localStorage.setItem(
+      INITIAL_DATA_KEY,
+      JSON.stringify({
+        projects: INITIAL_DATA.projects,
+        packages: v3Packages,
+        items: INITIAL_DATA.items,
+        deliveries: INITIAL_DATA.deliveries,
+        stockTransactions: [],
+      }),
+    );
+    localStorage.setItem('pgd:seed:v1:version', '3');
+
+    ensureInitialData();
+
+    const packages = getCollection<Package>('packages');
+    expect(packages.find((pkg) => pkg.id === 4)?.num).toBe(2);
+    expect(packages.find((pkg) => pkg.id === 7)?.num).toBe(201);
+
+    clearAllData();
+    restoreInitialData();
+
+    const restored = getCollection<Package>('packages');
+    expect(restored.find((pkg) => pkg.id === 4)?.num).toBe(2);
+    expect(restored.find((pkg) => pkg.id === 7)?.num).toBe(201);
   });
 });

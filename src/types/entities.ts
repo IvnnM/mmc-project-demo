@@ -62,6 +62,7 @@ export interface Delivery {
   confirmationToken: string;
   confirmedAt?: string;
   confirmationPhoto?: string;
+  stockPostedAt?: string;
 }
 
 export interface StockTransaction {
@@ -71,6 +72,7 @@ export interface StockTransaction {
   itemId: number;
   type: StockType;
   quantity: number;
+  packageCount?: number;
   reference: string;
   createdAt: string;
 }

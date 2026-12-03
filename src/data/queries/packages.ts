@@ -40,6 +40,12 @@ export function getPackageById(id: number): Package | undefined {
   return getCollection<Package>('packages').find((packageRecord) => packageRecord.id === id);
 }
 
+export function getPackagesByNumber(num: number): Package[] {
+  return getCollection<Package>('packages')
+    .filter((packageRecord) => packageRecord.num === num)
+    .sort((a, b) => a.id - b.id);
+}
+
 export function getPackageByQrValue(value: string): Package | undefined {
   const packageId = parsePackageQrValue(value);
   return packageId ? getPackageById(packageId) : undefined;

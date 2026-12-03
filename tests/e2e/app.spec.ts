@@ -66,7 +66,7 @@ async function createPackageAndItem(page: Page) {
 
   await page.getByLabel('Item Name').fill('Cement');
   await page.getByLabel('Unit', { exact: true }).fill('bags');
-  await page.getByLabel('Quantity', { exact: true }).fill('100');
+  await page.getByLabel('Qty / Package', { exact: true }).fill('100');
   await page.getByLabel('Unit Cost', { exact: true }).fill('250');
   await page.getByTestId('save-item').click();
 
@@ -81,20 +81,19 @@ async function createProjectWithInventory(page: Page) {
   await createPackageAndItem(page);
 }
 
-async function recordStockIn(page: Page, quantity: string, reference: string) {
+async function recordStockIn(page: Page, packageCount: string, reference: string) {
   await page.getByRole('link', { name: 'Scan Package' }).click();
   await expect(page.getByRole('heading', { name: 'Scan Package QR' })).toBeVisible();
 
-  await page.getByTestId('manual-qr-input').fill('PKG-1');
+  await page.getByTestId('manual-package-input').fill('1');
   await page.getByTestId('load-package').click();
   await expect(page.getByRole('heading', { name: 'Package #1' })).toBeVisible();
 
-  await page.getByTestId('stock-item').selectOption({ index: 1 });
   await page.getByTestId('stock-type').selectOption('IN');
-  await page.getByTestId('stock-quantity').fill(quantity);
+  await page.getByTestId('stock-package-count').fill(packageCount);
   await page.getByTestId('stock-reference').fill(reference);
   await page.getByTestId('record-stock').click();
-  await expect(page.getByText(/Stock in recorded for Cement/)).toBeVisible();
+  await expect(page.getByText(/Stock in recorded for/)).toBeVisible();
 }
 
 test('closing a form keeps its draft until it is saved or discarded', async ({ page }) => {
@@ -234,14 +233,28 @@ test('initial demo data is restored after logout', async ({ page }) => {
   await expect(page.getByText('REF-E2E-001', { exact: true })).toHaveCount(0);
 });
 
+test('manual package entry uses the displayed package number', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Scan Package' }).click();
+  await page.getByTestId('manual-package-input').fill('201');
+  await page.getByTestId('load-package').click();
+
+  await expect(page.getByRole('heading', { name: 'Package #201' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /Armchair/ })).toBeVisible();
+});
+
 test('full flow: login, project, package, QR stock, delivery, and anonymous confirmation', async ({
   page,
   context,
 }) => {
   await createProjectWithInventory(page);
 
-  await recordStockIn(page, '10', 'DR-001');
-  await expect(page.getByRole('cell', { name: '110', exact: true })).toBeVisible();
+  await recordStockIn(page, '2', 'DR-001');
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('200');
 
   await page.getByRole('link', { name: 'Deliveries' }).click();
   await expect(page.getByRole('heading', { name: 'Deliveries' })).toBeVisible();
@@ -298,28 +311,34 @@ test('full flow: login, project, package, QR stock, delivery, and anonymous conf
   await expect(page.getByTestId('delivery-row-1').locator('select')).toHaveValue(
     'Confirmed',
   );
+
+  await page.getByRole('link', { name: 'Scan Package' }).click();
+  await page.getByTestId('manual-package-input').fill('1');
+  await page.getByTestId('load-package').click();
+  await expect(page.getByRole('heading', { name: 'Package #1' })).toBeVisible();
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('100');
 });
 
-test('manual package QR lookup records stock in, stock out, and rejects overdraw', async ({
+test('manual package number lookup records stock in, stock out, and rejects overdraw', async ({
   page,
 }) => {
   await createProjectWithInventory(page);
-  await recordStockIn(page, '25', 'DR-1');
-  await expect(page.getByRole('cell', { name: '125', exact: true })).toBeVisible();
+  await recordStockIn(page, '2', 'DR-1');
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('200');
 
   await page.getByTestId('stock-type').selectOption('OUT');
-  await page.getByTestId('stock-quantity').fill('5');
+  await page.getByTestId('stock-package-count').fill('1');
   await page.getByTestId('stock-reference').fill('REQ-1');
   await page.getByTestId('record-stock').click();
 
-  await expect(page.getByText(/Stock out recorded for Cement/)).toBeVisible();
-  await expect(page.getByRole('cell', { name: '120', exact: true })).toBeVisible();
+  await expect(page.getByText(/Stock out recorded for 1 package/)).toBeVisible();
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('100');
 
-  await page.getByTestId('stock-quantity').fill('9999');
+  await page.getByTestId('stock-package-count').fill('9999');
   await page.getByTestId('record-stock').click();
 
   await expect(page.getByText(/Insufficient stock/)).toBeVisible();
-  await expect(page.getByRole('cell', { name: '120', exact: true })).toBeVisible();
+  await expect(page.getByTestId('item-on-hand-1')).toHaveText('100');
 });
 
 test('Viewer is read-only, persists after refresh, and write routes are guarded', async ({

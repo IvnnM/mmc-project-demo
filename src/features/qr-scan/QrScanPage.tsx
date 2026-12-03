@@ -7,9 +7,12 @@ import {
 } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Link } from 'react-router-dom';
-import { addStockTransaction } from '../../data/queries/stockTransactions';
+import {
+  addPackageStockTransactions,
+  getStockOnHand,
+} from '../../data/queries/stockTransactions';
 import { getItems } from '../../data/queries/items';
-import { getPackageById } from '../../data/queries/packages';
+import { getPackageById, getPackagesByNumber } from '../../data/queries/packages';
 import { getProjectById } from '../../data/queries/projects';
 import type { Item, Package, StockType } from '../../types/entities';
 import { formatCurrency } from '../../utils/format';
@@ -23,9 +26,8 @@ export default function QrScanPage() {
   const [cameraError, setCameraError] = useState('');
   const [packageRecord, setPackageRecord] = useState<Package | null>(null);
   const [items, setItems] = useState<Item[]>([]);
-  const [selectedItemId, setSelectedItemId] = useState('');
   const [transactionType, setTransactionType] = useState<StockType>('IN');
-  const [quantity, setQuantity] = useState('');
+  const [packageCount, setPackageCount] = useState('');
   const [reference, setReference] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -49,33 +51,98 @@ export default function QrScanPage() {
     }
   }, []);
 
-  const loadPackage = useCallback((rawValue: string) => {
+  const showPackage = useCallback((foundPackage: Package) => {
     setError('');
     setMessage('');
-
-    const packageId = parsePackageQrValue(rawValue);
-    if (!packageId) {
-      setPackageRecord(null);
-      setItems([]);
-      setError('That code is not a recognized PhilGEPS package QR code.');
-      return;
-    }
-
-    const foundPackage = getPackageById(packageId);
-    if (!foundPackage) {
-      setPackageRecord(null);
-      setItems([]);
-      setError(`Package ${packageId} was not found in this browser.`);
-      return;
-    }
-
     setPackageRecord(foundPackage);
     setItems(getItems({ packageId: foundPackage.id }));
-    setSelectedItemId('');
     setTransactionType('IN');
-    setQuantity('');
+    setPackageCount('');
     setReference('');
   }, []);
+
+  const clearLoadedPackage = useCallback(() => {
+    setPackageRecord(null);
+    setItems([]);
+  }, []);
+
+  const loadPackageByQrValue = useCallback(
+    (rawValue: string): boolean => {
+      setError('');
+      setMessage('');
+
+      const packageId = parsePackageQrValue(rawValue);
+      if (!packageId) {
+        clearLoadedPackage();
+        setError('That code is not a recognized package QR code.');
+        return false;
+      }
+
+      const foundPackage = getPackageById(packageId);
+      if (!foundPackage) {
+        clearLoadedPackage();
+        setError(`Package QR ${rawValue.trim()} was not found in this browser.`);
+        return false;
+      }
+
+      showPackage(foundPackage);
+      return true;
+    },
+    [clearLoadedPackage, showPackage],
+  );
+
+  const loadPackageByNumber = useCallback(
+    (rawValue: string): boolean => {
+      setError('');
+      setMessage('');
+
+      const normalized = rawValue.trim().replace(/^#/, '');
+      if (!/^\d+$/.test(normalized)) {
+        clearLoadedPackage();
+        setError('Enter the Package # shown in the package details (for example 201).');
+        return false;
+      }
+
+      const packageNumber = Number(normalized);
+      if (!Number.isInteger(packageNumber) || packageNumber <= 0) {
+        clearLoadedPackage();
+        setError('Enter a valid Package # greater than zero.');
+        return false;
+      }
+
+      const matches = getPackagesByNumber(packageNumber);
+      if (matches.length === 0) {
+        clearLoadedPackage();
+        setError(`Package #${packageNumber} was not found in this browser.`);
+        return false;
+      }
+
+      if (matches.length > 1) {
+        clearLoadedPackage();
+        const projectRefs = matches
+          .map((packageRecord) => getProjectById(packageRecord.projectId)?.refNo)
+          .filter((refNo): refNo is string => Boolean(refNo))
+          .join(', ');
+        setError(
+          `Package #${packageNumber} is used in more than one project${
+            projectRefs ? ` (${projectRefs})` : ''
+          }. Scan the package QR code to choose the correct one.`,
+        );
+        return false;
+      }
+
+      const foundPackage = matches[0];
+      if (!foundPackage) {
+        clearLoadedPackage();
+        setError(`Package #${packageNumber} was not found in this browser.`);
+        return false;
+      }
+
+      showPackage(foundPackage);
+      return true;
+    },
+    [clearLoadedPackage, showPackage],
+  );
 
   const startScanner = async () => {
     setCameraError('');
@@ -95,7 +162,7 @@ export default function QrScanPage() {
         { facingMode: 'environment' },
         { fps: 10, qrbox: { width: 250, height: 250 } },
         (decodedText) => {
-          void stopScanner().then(() => loadPackage(decodedText));
+          void stopScanner().then(() => loadPackageByQrValue(decodedText));
         },
         () => {
           // Decode errors are expected while no QR code is in view.
@@ -138,16 +205,18 @@ export default function QrScanPage() {
 
   const handleManualSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    loadPackage(manualCode);
-    setManualCode('');
+    if (loadPackageByNumber(manualCode)) {
+      setManualCode('');
+    }
   };
 
   const handleReset = () => {
     void stopScanner();
+    setManualCode('');
     setPackageRecord(null);
     setItems([]);
-    setSelectedItemId('');
-    setQuantity('');
+    setTransactionType('IN');
+    setPackageCount('');
     setReference('');
     setMessage('');
     setError('');
@@ -164,41 +233,29 @@ export default function QrScanPage() {
       return;
     }
 
-    const itemId = Number(selectedItemId);
-    const selectedItem = items.find((item) => item.id === itemId);
-    if (!selectedItem) {
-      setError('Select an item for this transaction.');
-      return;
-    }
-
-    const quantityValue = Number(quantity);
-    if (!Number.isFinite(quantityValue) || quantityValue <= 0) {
-      setError('Quantity must be greater than zero.');
-      return;
-    }
-    if (transactionType === 'OUT' && selectedItem.quantity < quantityValue) {
-      setError(
-        `Insufficient stock. Only ${selectedItem.quantity} ${selectedItem.unit} available.`,
-      );
+    const packageCountValue = Number(packageCount);
+    if (!Number.isInteger(packageCountValue) || packageCountValue <= 0) {
+      setError('Number of packages must be a positive whole number.');
       return;
     }
 
     try {
-      addStockTransaction({
+      const transactions = addPackageStockTransactions({
         projectId: packageRecord.projectId,
         packageId: packageRecord.id,
-        itemId,
+        packageCount: packageCountValue,
         type: transactionType,
-        quantity: quantityValue,
         reference,
       });
       setItems(getItems({ packageId: packageRecord.id }));
+      const packageLabel = packageCountValue === 1 ? 'package' : 'packages';
+      const itemLabel = transactions.length === 1 ? 'item' : 'items';
       setMessage(
         `${transactionType === 'IN' ? 'Stock in' : 'Stock out'} recorded for ${
-          selectedItem.name
-        }.`,
+          packageCountValue
+        } ${packageLabel} (${transactions.length} ${itemLabel}).`,
       );
-      setQuantity('');
+      setPackageCount('');
       setReference('');
     } catch (reason) {
       setError(
@@ -206,6 +263,10 @@ export default function QrScanPage() {
       );
     }
   };
+
+  const parsedPackageCount = Number(packageCount);
+  const hasValidPackageCount =
+    Number.isInteger(parsedPackageCount) && parsedPackageCount > 0;
 
   const project = packageRecord ? getProjectById(packageRecord.projectId) : undefined;
 
@@ -215,7 +276,7 @@ export default function QrScanPage() {
         <div>
           <h1 className="h3 mb-1">Scan Package QR</h1>
           <p className="text-muted mb-0">
-            Scan a package label or enter its code manually to record stock in and stock out.
+            Scan a package QR label or enter the Package # shown in the package details.
           </p>
         </div>
         <button className="btn btn-outline-secondary" type="button" onClick={handleReset}>
@@ -266,19 +327,20 @@ export default function QrScanPage() {
 
               <hr />
 
-              <h3 className="h6">Manual Package Entry</h3>
+              <h3 className="h6">Manual Package Number</h3>
               <p className="small text-muted">
-                Use the package QR text (for example <code>PKG-1</code>) or just the package ID.
+                Enter the Package # shown in the package details (for example{' '}
+                <code>201</code>).
               </p>
               <form className="d-flex gap-2" onSubmit={handleManualSubmit}>
                 <input
                   className="form-control"
-                  aria-label="Package QR code"
-                  placeholder="PKG-1 or 1"
+                  aria-label="Package number"
+                  placeholder="e.g. 201"
                   value={manualCode}
                   onChange={(event) => setManualCode(event.target.value)}
                   required
-                  data-testid="manual-qr-input"
+                  data-testid="manual-package-input"
                 />
                 <button
                   className="btn btn-outline-primary text-nowrap"
@@ -297,7 +359,7 @@ export default function QrScanPage() {
             <div className="card border-0 shadow-sm">
               <div className="card-header bg-white d-flex justify-content-between align-items-center">
                 <h2 className="h6 mb-0">Package #{packageRecord.num}</h2>
-                <span className="badge text-bg-light">{packageRecord.qrCode}</span>
+                <span className="badge text-bg-light">QR: {packageRecord.qrCode}</span>
               </div>
               <div className="card-body">
                 <div className="row g-3 mb-3">
@@ -330,6 +392,7 @@ export default function QrScanPage() {
                       <thead>
                         <tr>
                           <th>Item</th>
+                          <th className="text-end">Qty / Package</th>
                           <th className="text-end">On Hand</th>
                           <th className="text-end">Unit Cost</th>
                         </tr>
@@ -342,6 +405,9 @@ export default function QrScanPage() {
                               <div className="small text-muted">{item.unit}</div>
                             </td>
                             <td className="text-end">{item.quantity}</td>
+                            <td className="text-end" data-testid={`item-on-hand-${item.id}`}>
+                              {getStockOnHand(item.id)}
+                            </td>
                             <td className="text-end">{formatCurrency(item.unitCost)}</td>
                           </tr>
                         ))}
@@ -355,28 +421,11 @@ export default function QrScanPage() {
 
                 {items.length > 0 ? (
                   <form onSubmit={handleTransactionSubmit}>
-                    <h3 className="h6">Record Stock Transaction</h3>
+                    <h3 className="h6">Record Package Stock Transaction</h3>
+                    <p className="small text-muted">
+                      Every item will move by its package quantity × the number of packages.
+                    </p>
                     <div className="row g-2">
-                      <div className="col-12">
-                        <label className="form-label small" htmlFor="stock-item">
-                          Item
-                        </label>
-                        <select
-                          id="stock-item"
-                          className="form-select form-select-sm"
-                          value={selectedItemId}
-                          onChange={(event) => setSelectedItemId(event.target.value)}
-                          required
-                          data-testid="stock-item"
-                        >
-                          <option value="">Select an item</option>
-                          {items.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name} — {item.quantity} {item.unit} on hand
-                            </option>
-                          ))}
-                        </select>
-                      </div>
                       <div className="col-6">
                         <label className="form-label small" htmlFor="stock-type">
                           Type
@@ -395,20 +444,41 @@ export default function QrScanPage() {
                         </select>
                       </div>
                       <div className="col-6">
-                        <label className="form-label small" htmlFor="stock-quantity">
-                          Quantity
+                        <label className="form-label small" htmlFor="stock-package-count">
+                          Number of Packages
                         </label>
                         <input
-                          id="stock-quantity"
+                          id="stock-package-count"
                           className="form-control form-control-sm"
                           type="number"
                           min="1"
                           step="1"
-                          value={quantity}
-                          onChange={(event) => setQuantity(event.target.value)}
+                          value={packageCount}
+                          onChange={(event) => setPackageCount(event.target.value)}
                           required
-                          data-testid="stock-quantity"
+                          data-testid="stock-package-count"
                         />
+                      </div>
+                      <div className="col-12">
+                        <div className="border rounded bg-light p-2 small">
+                          <div className="text-muted mb-1">Movement preview</div>
+                          {items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="d-flex justify-content-between gap-2"
+                            >
+                              <span>{item.name}</span>
+                              <span>
+                                {item.quantity} {item.unit} / package
+                                {hasValidPackageCount
+                                  ? ` × ${parsedPackageCount} = ${
+                                      item.quantity * parsedPackageCount
+                                    } ${item.unit}`
+                                  : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                       <div className="col-12">
                         <label className="form-label small" htmlFor="stock-reference">
@@ -443,7 +513,7 @@ export default function QrScanPage() {
                 <i className="bi bi-qr-code-scan display-6 text-muted" />
                 <h2 className="h6 mt-3">No package loaded</h2>
                 <p className="text-muted small mb-0">
-                  Start the camera or enter a package code to load its items and record stock.
+                  Start the camera or enter a Package # to load its items and record stock.
                 </p>
               </div>
             </div>
