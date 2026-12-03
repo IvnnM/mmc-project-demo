@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearAllData,
   clearSession,
   getCollection,
   getSession,
@@ -64,6 +65,22 @@ describe('localStorage data layer', () => {
 
     clearSession();
     expect(getSession()).toBeNull();
+  });
+
+  it('clears all tracker data without touching unrelated storage', () => {
+    saveCollection('projects', [{ id: 1 }]);
+    saveCollection('packages', [{ id: 1 }]);
+    setSession(validSession());
+    localStorage.setItem('pgd:draft:v1:project:add', '{"refNo":"draft"}');
+    localStorage.setItem('unrelated-key', 'keep-me');
+
+    clearAllData();
+
+    expect(getCollection('projects')).toEqual([]);
+    expect(getCollection('packages')).toEqual([]);
+    expect(getSession()).toBeNull();
+    expect(localStorage.getItem('pgd:draft:v1:project:add')).toBe('{"refNo":"draft"}');
+    expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
   });
 
   it('rejects and removes expired sessions', () => {

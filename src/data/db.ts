@@ -81,6 +81,31 @@ export function clearSession(): void {
 }
 
 /**
+ * Removes every key owned by the tracker, including the session.
+ * Unrelated keys in the same origin are left alone.
+ */
+export function clearAllData(): void {
+  const keys: string[] = [];
+
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const storageKey = localStorage.key(index);
+      if (storageKey?.startsWith(PREFIX)) keys.push(storageKey);
+    }
+  } catch {
+    return;
+  }
+
+  for (const storageKey of keys) {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Best-effort cleanup; continue removing the remaining tracker keys.
+    }
+  }
+}
+
+/**
  * Minimal transaction guard for localStorage. All prefixed keys are
  * snapshotted before the operation and restored if any write throws.
  */

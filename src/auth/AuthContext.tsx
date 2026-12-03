@@ -6,8 +6,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { clearSession, getSession, setSession as persistSession } from '../data/db';
+import { clearAllData, getSession, setSession as persistSession } from '../data/db';
+import { restoreInitialData } from '../data/seed';
 import type { Role, Session } from '../types/entities';
+import { clearAllDrafts } from '../utils/drafts';
 import { authenticate, createSession, withRole } from './authService';
 import { canWrite as roleCanWrite } from './roles';
 
@@ -36,7 +38,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    clearSession();
+    clearAllData();
+    clearAllDrafts();
+    restoreInitialData();
     setSessionState(null);
   }, []);
 

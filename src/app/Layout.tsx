@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { canAccess, canWrite, ROLE_OPTIONS, ROLES } from '../auth/roles';
+import { Modal } from '../components/Modal';
 import type { Role } from '../types/entities';
 
 const NAV_ITEMS = [
@@ -12,12 +14,16 @@ const NAV_ITEMS = [
 export default function Layout() {
   const { session, role, logout, switchRole } = useAuth();
   const navigate = useNavigate();
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   if (!session || !role) return null;
 
   const navItems = NAV_ITEMS.filter((item) => canAccess(role, item.key));
 
-  const handleLogout = () => {
+  const closeLogoutConfirm = () => setShowLogoutConfirm(false);
+
+  const confirmLogout = () => {
+    setShowLogoutConfirm(false);
     logout();
     navigate('/login', { replace: true });
   };
@@ -67,7 +73,7 @@ export default function Layout() {
             <button
               className="btn btn-outline-light btn-sm"
               type="button"
-              onClick={handleLogout}
+              onClick={() => setShowLogoutConfirm(true)}
               data-testid="logout"
             >
               <i className="bi bi-box-arrow-right me-1" /> Logout
@@ -88,6 +94,43 @@ export default function Layout() {
           </span>
         </div>
       </footer>
+
+      {showLogoutConfirm ? (
+        <Modal
+          title="Logout and reset data?"
+          onClose={closeLogoutConfirm}
+          footer={
+            <>
+              <button
+                className="btn btn-outline-secondary"
+                type="button"
+                onClick={closeLogoutConfirm}
+              >
+                Keep data
+              </button>
+              <button
+                className="btn btn-danger"
+                type="button"
+                onClick={confirmLogout}
+                data-testid="confirm-logout"
+              >
+                Logout and reset
+              </button>
+            </>
+          }
+        >
+          <p>Logging out will permanently delete the changes you made in this browser:</p>
+          <ul className="small mb-3">
+            <li>Projects, packages, items, and stock transactions</li>
+            <li>Deliveries and confirmation photos</li>
+            <li>Unsaved form drafts</li>
+          </ul>
+          <p className="mb-0">
+            The initial demo data will be restored. Your added or edited records cannot be
+            recovered.
+          </p>
+        </Modal>
+      ) : null}
     </div>
   );
 }

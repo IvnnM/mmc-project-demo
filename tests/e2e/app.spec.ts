@@ -4,6 +4,18 @@ const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
 
 async function login(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'pgd:seed:v1:baseline',
+      JSON.stringify({
+        projects: [],
+        packages: [],
+        items: [],
+        deliveries: [],
+        stockTransactions: [],
+      }),
+    );
+  });
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -159,6 +171,69 @@ test('closing a form keeps its draft until it is saved or discarded', async ({ p
   await expect(deliveryDialog).toBeHidden();
 });
 
+test('logout warns before resetting user data and drafts', async ({ page }) => {
+  await login(page);
+  await createProject(page);
+
+  await page.getByTestId('add-project').click();
+  const draftDialog = page.getByRole('dialog', { name: 'Add Project' });
+  await draftDialog.getByLabel('Reference No.').fill('DRAFT-ERASE-001');
+  await draftDialog.locator('.modal-footer').getByRole('button', { name: 'Close' }).click();
+  await expect(draftDialog).toBeHidden();
+
+  await page.getByTestId('logout').click();
+  let dialog = page.getByRole('dialog', { name: 'Logout and reset data?' });
+  await expect(dialog.getByText(/permanently delete the changes/i)).toBeVisible();
+  await expect(dialog.getByText(/initial demo data will be restored/i)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Keep data' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('REF-E2E-001', { exact: true })).toBeVisible();
+
+  await page.getByTestId('logout').click();
+  dialog = page.getByRole('dialog', { name: 'Logout and reset data?' });
+  await dialog.getByTestId('confirm-logout').click();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+
+  expect(
+    await page.evaluate(() => ({
+      projects: JSON.parse(localStorage.getItem('pgd:v1:projects') ?? '[]'),
+      drafts: Object.keys(localStorage).filter((key) =>
+        key.startsWith('pgd:draft:v1:'),
+      ),
+    })),
+  ).toEqual({ projects: [], drafts: [] });
+
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText('No projects found')).toBeVisible();
+  await page.getByTestId('add-project').click();
+  await expect(
+    page.getByRole('dialog', { name: 'Add Project' }).getByLabel('Reference No.'),
+  ).toHaveValue('');
+});
+
+test('initial demo data is restored after logout', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page.getByText('Bayanihan Elementary Supplies', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Valley Public School Infrastructure', { exact: true }),
+  ).toBeVisible();
+
+  await createProject(page);
+
+  await page.getByTestId('logout').click();
+  const dialog = page.getByRole('dialog', { name: 'Logout and reset data?' });
+  await dialog.getByTestId('confirm-logout').click();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page.getByText('Bayanihan Elementary Supplies', { exact: true })).toBeVisible();
+  await expect(page.getByText('REF-E2E-001', { exact: true })).toHaveCount(0);
+});
+
 test('full flow: login, project, package, QR stock, delivery, and anonymous confirmation', async ({
   page,
   context,
@@ -191,7 +266,8 @@ test('full flow: login, project, package, QR stock, delivery, and anonymous conf
     .getAttribute('href');
   if (!confirmationUrl) throw new Error('Confirmation URL was not rendered.');
 
-  await page.getByTestId('logout').click();
+  await page.evaluate(() => localStorage.removeItem('pgd:v1:session'));
+  await page.reload();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 
   const confirmationPage = await context.newPage();

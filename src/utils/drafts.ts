@@ -30,6 +30,27 @@ export function clearDraft(key: string): void {
   }
 }
 
+export function clearAllDrafts(): void {
+  const keys: string[] = [];
+
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const storageKey = localStorage.key(index);
+      if (storageKey?.startsWith(DRAFT_PREFIX)) keys.push(storageKey);
+    }
+  } catch {
+    return;
+  }
+
+  for (const storageKey of keys) {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Best-effort cleanup; continue removing the remaining drafts.
+    }
+  }
+}
+
 export const draftKeys = {
   projectAdd: 'project:add',
   projectEdit: (id: number) => `project:edit:${id}`,
