@@ -1,0 +1,93 @@
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { canAccess, canWrite, ROLE_OPTIONS, ROLES } from '../auth/roles';
+import type { Role } from '../types/entities';
+
+const NAV_ITEMS = [
+  { key: 'projects', label: 'Projects', to: '/projects' },
+  { key: 'deliveries', label: 'Deliveries', to: '/deliveries' },
+  { key: 'scan', label: 'Scan Package', to: '/scan' },
+];
+
+export default function Layout() {
+  const { session, role, logout, switchRole } = useAuth();
+  const navigate = useNavigate();
+
+  if (!session || !role) return null;
+
+  const navItems = NAV_ITEMS.filter((item) => canAccess(role, item.key));
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <div className="d-flex flex-column min-vh-100">
+      <nav className="navbar navbar-expand-lg navbar-dark bg-dark">
+        <div className="container-xxl flex-wrap gap-2">
+          <NavLink className="navbar-brand d-flex align-items-center gap-2" to="/projects">
+            <i className="bi bi-box-seam" />
+            <span>PhilGEPS Tracker</span>
+          </NavLink>
+
+          <ul className="navbar-nav flex-row flex-wrap gap-1 me-auto">
+            {navItems.map((item) => (
+              <li className="nav-item" key={item.key}>
+                <NavLink
+                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                  to={item.to}
+                >
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <span className="badge text-bg-light">{ROLES[role].name}</span>
+            {!canWrite(role) ? <span className="badge text-bg-warning">Read-only</span> : null}
+            <label className="text-white-50 small mb-0" htmlFor="role-switch">
+              Role
+            </label>
+            <select
+              id="role-switch"
+              className="form-select form-select-sm"
+              style={{ width: 'auto' }}
+              value={role}
+              onChange={(event) => switchRole(event.target.value as Role)}
+              data-testid="role-switch"
+            >
+              {ROLE_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {ROLES[option].name}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn btn-outline-light btn-sm"
+              type="button"
+              onClick={handleLogout}
+              data-testid="logout"
+            >
+              <i className="bi bi-box-arrow-right me-1" /> Logout
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <main className="flex-grow-1 py-4">
+        <Outlet />
+      </main>
+
+      <footer className="border-top bg-white py-3">
+        <div className="container-xxl d-flex flex-wrap justify-content-between gap-2 small text-muted">
+          <span>PhilGEPS Procurement Tracker</span>
+          <span>
+            Signed in as {ROLES[role].name} · Data stored in this browser
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}

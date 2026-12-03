@@ -1,0 +1,48 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background-color: #f8f9fa;
+  min-height: 100vh;
+}
+
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.table > :not(caption) > * > * {
+  vertical-align: middle;
+}
+
+.qr-scanner-region {
+  min-height: 260px;
+  background: #111827;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.qr-scanner-region video {
+  width: 100% !important;
+  height: auto !important;
+}
+
+.qr-scanner-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: #9ca3af;
+  pointer-events: none;
+}
