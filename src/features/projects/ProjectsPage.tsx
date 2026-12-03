@@ -10,7 +10,9 @@ import {
   getProjects,
   updateProject,
 } from '../../data/queries/projects';
+import { useDraftForm } from '../../hooks/useDraftForm';
 import type { Project, ProjectStatus } from '../../types/entities';
+import { clearDraft, draftKeys } from '../../utils/drafts';
 import { formatCurrency, formatDate } from '../../utils/format';
 
 const PAGE_SIZE = 10;
@@ -46,6 +48,20 @@ const EMPTY_FORM: ProjectFormState = {
   keystage: false,
 };
 
+function projectToForm(project: Project): ProjectFormState {
+  return {
+    refNo: project.refNo,
+    name: project.name,
+    agency: project.agency,
+    contractAmount: String(project.contractAmount),
+    abc: String(project.abc),
+    startDate: project.startDate,
+    endDate: project.endDate,
+    status: project.status,
+    keystage: project.keystage,
+  };
+}
+
 export default function ProjectsPage() {
   const { canWrite } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -56,7 +72,13 @@ export default function ProjectsPage() {
   const [page, setPage] = useState(1);
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
-  const [form, setForm] = useState<ProjectFormState>({ ...EMPTY_FORM });
+  const {
+    form,
+    update: updateForm,
+    load: loadForm,
+    clear: clearForm,
+    draftRestored,
+  } = useDraftForm<ProjectFormState>({ ...EMPTY_FORM });
   const [modalError, setModalError] = useState('');
 
   const refresh = useCallback(() => {
@@ -90,26 +112,28 @@ export default function ProjectsPage() {
 
   const openAdd = () => {
     setEditing(null);
-    setForm({ ...EMPTY_FORM });
+    loadForm(draftKeys.projectAdd, { ...EMPTY_FORM });
     setModalError('');
     setShowModal(true);
   };
 
   const openEdit = (project: Project) => {
     setEditing(project);
-    setForm({
-      refNo: project.refNo,
-      name: project.name,
-      agency: project.agency,
-      contractAmount: String(project.contractAmount),
-      abc: String(project.abc),
-      startDate: project.startDate,
-      endDate: project.endDate,
-      status: project.status,
-      keystage: project.keystage,
-    });
+    loadForm(draftKeys.projectEdit(project.id), projectToForm(project));
     setModalError('');
     setShowModal(true);
+  };
+
+  const closeModal = () => {
+    setModalError('');
+    setShowModal(false);
+  };
+
+  const discardDraft = () => {
+    clearForm({ ...EMPTY_FORM });
+    setEditing(null);
+    setModalError('');
+    setShowModal(false);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -158,6 +182,8 @@ export default function ProjectsPage() {
       } else {
         addProject(payload);
       }
+      clearForm({ ...EMPTY_FORM });
+      setEditing(null);
       setShowModal(false);
       refresh();
     } catch (error) {
@@ -179,6 +205,7 @@ export default function ProjectsPage() {
 
     try {
       deleteProject(project.id);
+      clearDraft(draftKeys.projectEdit(project.id));
       refresh();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Unable to delete the project.');
@@ -417,16 +444,19 @@ export default function ProjectsPage() {
       {showModal ? (
         <Modal
           title={editing ? 'Edit Project' : 'Add Project'}
-          onClose={() => setShowModal(false)}
+          onClose={closeModal}
           size="lg"
           footer={
             <>
               <button
-                className="btn btn-outline-secondary"
+                className="btn btn-outline-danger me-auto"
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={discardDraft}
               >
-                Cancel
+                Discard
+              </button>
+              <button className="btn btn-outline-secondary" type="button" onClick={closeModal}>
+                Close
               </button>
               <button
                 className="btn btn-primary"
@@ -439,6 +469,11 @@ export default function ProjectsPage() {
             </>
           }
         >
+          {draftRestored ? (
+            <div className="alert alert-info py-2 small">
+              Unsaved draft restored. Close keeps it; Discard removes it.
+            </div>
+          ) : null}
           {modalError ? <div className="alert alert-danger py-2 small">{modalError}</div> : null}
           <form id="project-form" onSubmit={handleSubmit}>
             <div className="row g-3">
@@ -450,7 +485,7 @@ export default function ProjectsPage() {
                   id="project-ref-no"
                   className="form-control"
                   value={form.refNo}
-                  onChange={(event) => setForm({ ...form, refNo: event.target.value })}
+                  onChange={(event) => updateForm({ ...form, refNo: event.target.value })}
                   required
                 />
               </div>
@@ -462,7 +497,7 @@ export default function ProjectsPage() {
                   id="project-name"
                   className="form-control"
                   value={form.name}
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  onChange={(event) => updateForm({ ...form, name: event.target.value })}
                   required
                 />
               </div>
@@ -474,7 +509,7 @@ export default function ProjectsPage() {
                   id="project-agency"
                   className="form-control"
                   value={form.agency}
-                  onChange={(event) => setForm({ ...form, agency: event.target.value })}
+                  onChange={(event) => updateForm({ ...form, agency: event.target.value })}
                   required
                 />
               </div>
@@ -490,7 +525,7 @@ export default function ProjectsPage() {
                   step="0.01"
                   value={form.contractAmount}
                   onChange={(event) =>
-                    setForm({ ...form, contractAmount: event.target.value })
+                    updateForm({ ...form, contractAmount: event.target.value })
                   }
                   required
                 />
@@ -506,7 +541,7 @@ export default function ProjectsPage() {
                   min="0"
                   step="0.01"
                   value={form.abc}
-                  onChange={(event) => setForm({ ...form, abc: event.target.value })}
+                  onChange={(event) => updateForm({ ...form, abc: event.target.value })}
                   required
                 />
               </div>
@@ -520,7 +555,7 @@ export default function ProjectsPage() {
                   type="date"
                   value={form.startDate}
                   onChange={(event) =>
-                    setForm({ ...form, startDate: event.target.value })
+                    updateForm({ ...form, startDate: event.target.value })
                   }
                   required
                 />
@@ -534,7 +569,7 @@ export default function ProjectsPage() {
                   className="form-control"
                   type="date"
                   value={form.endDate}
-                  onChange={(event) => setForm({ ...form, endDate: event.target.value })}
+                  onChange={(event) => updateForm({ ...form, endDate: event.target.value })}
                   required
                 />
               </div>
@@ -547,7 +582,7 @@ export default function ProjectsPage() {
                   className="form-select"
                   value={form.status}
                   onChange={(event) =>
-                    setForm({ ...form, status: event.target.value as ProjectStatus })
+                    updateForm({ ...form, status: event.target.value as ProjectStatus })
                   }
                 >
                   {PROJECT_STATUSES.map((status) => (
@@ -565,7 +600,7 @@ export default function ProjectsPage() {
                     type="checkbox"
                     checked={form.keystage}
                     onChange={(event) =>
-                      setForm({ ...form, keystage: event.target.checked })
+                      updateForm({ ...form, keystage: event.target.checked })
                     }
                   />
                   <label className="form-check-label" htmlFor="project-keystage">

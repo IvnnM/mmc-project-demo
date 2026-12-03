@@ -85,6 +85,80 @@ async function recordStockIn(page: Page, quantity: string, reference: string) {
   await expect(page.getByText(/Stock in recorded for Cement/)).toBeVisible();
 }
 
+test('closing a form keeps its draft until it is saved or discarded', async ({ page }) => {
+  await login(page);
+
+  await page.getByTestId('add-project').click();
+  let dialog = page.getByRole('dialog', { name: 'Add Project' });
+  await dialog.getByLabel('Reference No.').fill('REF-DRAFT-001');
+  await dialog.getByLabel('Project Name').fill('Draft Project');
+  await dialog.locator('.modal-footer').getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByTestId('add-project').click();
+  dialog = page.getByRole('dialog', { name: 'Add Project' });
+  await expect(dialog.getByText('Unsaved draft restored.', { exact: false })).toBeVisible();
+  await expect(dialog.getByLabel('Reference No.')).toHaveValue('REF-DRAFT-001');
+  await expect(dialog.getByLabel('Project Name')).toHaveValue('Draft Project');
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByTestId('add-project').click();
+  dialog = page.getByRole('dialog', { name: 'Add Project' });
+  await expect(dialog.getByLabel('Reference No.')).toHaveValue('');
+  await expect(dialog.getByLabel('Project Name')).toHaveValue('');
+  await dialog.locator('.modal-footer').getByRole('button', { name: 'Close' }).click();
+
+  await createProject(page);
+  await openPackages(page);
+
+  await page.getByTestId('add-package').click();
+  let packageDialog = page.getByRole('dialog', { name: 'Add Package' });
+  await packageDialog.getByLabel('Package Number').fill('9');
+  await packageDialog.getByLabel('Width').fill('3');
+  await packageDialog.locator('.modal-footer').getByRole('button', { name: 'Close' }).click();
+  await expect(packageDialog).toBeHidden();
+
+  await page.getByTestId('add-package').click();
+  packageDialog = page.getByRole('dialog', { name: 'Add Package' });
+  await expect(packageDialog.getByText('Unsaved draft restored.', { exact: false })).toBeVisible();
+  await expect(packageDialog.getByLabel('Package Number')).toHaveValue('9');
+  await expect(packageDialog.getByLabel('Width')).toHaveValue('3');
+  await packageDialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(packageDialog).toBeHidden();
+
+  await createPackageAndItem(page);
+
+  await page.getByLabel('Item Name').fill('Draft Item');
+  await page.getByLabel('Unit', { exact: true }).fill('pcs');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByTestId('package-row-1').getByRole('button', { name: 'View' }).click();
+  await expect(page.getByLabel('Item Name')).toHaveValue('Draft Item');
+  await expect(page.getByText('Unsaved draft restored.', { exact: false })).toBeVisible();
+  await page.locator('.alert').getByRole('button', { name: 'Clear' }).click();
+  await expect(page.getByLabel('Item Name')).toHaveValue('');
+
+  await page.getByRole('link', { name: 'Deliveries' }).click();
+  await page.getByTestId('add-delivery').click();
+  let deliveryDialog = page.getByRole('dialog', { name: 'Add Delivery' });
+  await deliveryDialog
+    .getByLabel('Project')
+    .selectOption({ label: 'REF-E2E-001 · E2E Road Project' });
+  await deliveryDialog.getByLabel('Delivery No.').fill('DEL-DRAFT-001');
+  await deliveryDialog.locator('.modal-footer').getByRole('button', { name: 'Close' }).click();
+  await expect(deliveryDialog).toBeHidden();
+
+  await page.getByTestId('add-delivery').click();
+  deliveryDialog = page.getByRole('dialog', { name: 'Add Delivery' });
+  await expect(
+    deliveryDialog.getByText('Unsaved draft restored.', { exact: false }),
+  ).toBeVisible();
+  await expect(deliveryDialog.getByLabel('Delivery No.')).toHaveValue('DEL-DRAFT-001');
+  await expect(deliveryDialog.getByLabel('Project')).toHaveValue('1');
+  await deliveryDialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(deliveryDialog).toBeHidden();
+});
+
 test('full flow: login, project, package, QR stock, delivery, and anonymous confirmation', async ({
   page,
   context,

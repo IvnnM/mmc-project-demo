@@ -6,7 +6,9 @@ import { QrCodePanel } from '../../components/QrCodePanel';
 import { addItem, deleteItem, getItems } from '../../data/queries/items';
 import { addPackage, deletePackage, getPackages } from '../../data/queries/packages';
 import { getProjectById } from '../../data/queries/projects';
+import { useDraftForm } from '../../hooks/useDraftForm';
 import type { Item, Package, Project } from '../../types/entities';
+import { clearDraft, draftKeys } from '../../utils/drafts';
 import { formatCurrency, formatDate } from '../../utils/format';
 
 interface PackageFormState {
@@ -47,9 +49,22 @@ export default function PackagesPage() {
   const [selectedPackage, setSelectedPackage] = useState<Package | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [showPackageModal, setShowPackageModal] = useState(false);
-  const [packageForm, setPackageForm] = useState<PackageFormState>({ ...EMPTY_PACKAGE_FORM });
+  const {
+    form: packageForm,
+    update: updatePackageForm,
+    load: loadPackageForm,
+    clear: clearPackageForm,
+    draftRestored: packageDraftRestored,
+  } = useDraftForm<PackageFormState>({ ...EMPTY_PACKAGE_FORM });
   const [packageError, setPackageError] = useState('');
-  const [itemForm, setItemForm] = useState<ItemFormState>({ ...EMPTY_ITEM_FORM });
+  const {
+    form: itemForm,
+    update: updateItemForm,
+    load: loadItemForm,
+    reset: resetItemForm,
+    clear: clearItemForm,
+    draftRestored: itemDraftRestored,
+  } = useDraftForm<ItemFormState>({ ...EMPTY_ITEM_FORM });
   const [itemError, setItemError] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -66,10 +81,31 @@ export default function PackagesPage() {
   useEffect(() => {
     if (!selectedPackage) {
       setItems([]);
+      loadItemForm(null, { ...EMPTY_ITEM_FORM });
+      setItemError('');
       return;
     }
     setItems(getItems({ packageId: selectedPackage.id }));
-  }, [selectedPackage]);
+    loadItemForm(draftKeys.itemAdd(selectedPackage.id), { ...EMPTY_ITEM_FORM });
+    setItemError('');
+  }, [selectedPackage, loadItemForm]);
+
+  const openAddPackage = () => {
+    loadPackageForm(draftKeys.packageAdd(projectId), { ...EMPTY_PACKAGE_FORM });
+    setPackageError('');
+    setShowPackageModal(true);
+  };
+
+  const closePackageModal = () => {
+    setPackageError('');
+    setShowPackageModal(false);
+  };
+
+  const discardPackageDraft = () => {
+    clearPackageForm({ ...EMPTY_PACKAGE_FORM });
+    setPackageError('');
+    setShowPackageModal(false);
+  };
 
   const handleAddPackage = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -99,7 +135,7 @@ export default function PackagesPage() {
     try {
       addPackage({ projectId, num, width, height, length });
       setShowPackageModal(false);
-      setPackageForm({ ...EMPTY_PACKAGE_FORM });
+      clearPackageForm({ ...EMPTY_PACKAGE_FORM });
       refreshPackages();
     } catch (error) {
       setPackageError(error instanceof Error ? error.message : 'Unable to add the package.');
@@ -136,7 +172,7 @@ export default function PackagesPage() {
         unitCost,
       });
       setItems(getItems({ packageId: selectedPackage.id }));
-      setItemForm({ ...EMPTY_ITEM_FORM });
+      clearItemForm({ ...EMPTY_ITEM_FORM });
       setActionError('');
     } catch (error) {
       setItemError(error instanceof Error ? error.message : 'Unable to add the item.');
@@ -155,6 +191,7 @@ export default function PackagesPage() {
 
     try {
       deletePackage(packageRecord.id);
+      clearDraft(draftKeys.itemAdd(packageRecord.id));
       if (selectedPackage?.id === packageRecord.id) setSelectedPackage(null);
       setActionError('');
       refreshPackages();
@@ -202,11 +239,7 @@ export default function PackagesPage() {
           <button
             className="btn btn-primary"
             type="button"
-            onClick={() => {
-              setPackageForm({ ...EMPTY_PACKAGE_FORM });
-              setPackageError('');
-              setShowPackageModal(true);
-            }}
+            onClick={openAddPackage}
             data-testid="add-package"
           >
             <i className="bi bi-plus-lg me-1" /> Add Package
@@ -368,6 +401,18 @@ export default function PackagesPage() {
                   <>
                     <hr />
                     <h3 className="h6">Add Item</h3>
+                    {itemDraftRestored ? (
+                      <div className="alert alert-info py-2 small d-flex justify-content-between align-items-center gap-2">
+                        <span>Unsaved draft restored.</span>
+                        <button
+                          className="btn btn-sm btn-outline-secondary"
+                          type="button"
+                          onClick={() => resetItemForm({ ...EMPTY_ITEM_FORM })}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    ) : null}
                     {itemError ? (
                       <div className="alert alert-danger py-2 small">{itemError}</div>
                     ) : null}
@@ -382,7 +427,7 @@ export default function PackagesPage() {
                             className="form-control form-control-sm"
                             value={itemForm.name}
                             onChange={(event) =>
-                              setItemForm({ ...itemForm, name: event.target.value })
+                              updateItemForm({ ...itemForm, name: event.target.value })
                             }
                             required
                           />
@@ -396,7 +441,7 @@ export default function PackagesPage() {
                             className="form-control form-control-sm"
                             value={itemForm.unit}
                             onChange={(event) =>
-                              setItemForm({ ...itemForm, unit: event.target.value })
+                              updateItemForm({ ...itemForm, unit: event.target.value })
                             }
                             required
                           />
@@ -413,7 +458,7 @@ export default function PackagesPage() {
                             step="1"
                             value={itemForm.quantity}
                             onChange={(event) =>
-                              setItemForm({ ...itemForm, quantity: event.target.value })
+                              updateItemForm({ ...itemForm, quantity: event.target.value })
                             }
                             required
                           />
@@ -430,7 +475,7 @@ export default function PackagesPage() {
                             step="0.01"
                             value={itemForm.unitCost}
                             onChange={(event) =>
-                              setItemForm({ ...itemForm, unitCost: event.target.value })
+                              updateItemForm({ ...itemForm, unitCost: event.target.value })
                             }
                           />
                         </div>
@@ -466,15 +511,22 @@ export default function PackagesPage() {
       {showPackageModal ? (
         <Modal
           title="Add Package"
-          onClose={() => setShowPackageModal(false)}
+          onClose={closePackageModal}
           footer={
             <>
               <button
+                className="btn btn-outline-danger me-auto"
+                type="button"
+                onClick={discardPackageDraft}
+              >
+                Discard
+              </button>
+              <button
                 className="btn btn-outline-secondary"
                 type="button"
-                onClick={() => setShowPackageModal(false)}
+                onClick={closePackageModal}
               >
-                Cancel
+                Close
               </button>
               <button
                 className="btn btn-primary"
@@ -487,6 +539,11 @@ export default function PackagesPage() {
             </>
           }
         >
+          {packageDraftRestored ? (
+            <div className="alert alert-info py-2 small">
+              Unsaved draft restored. Close keeps it; Discard removes it.
+            </div>
+          ) : null}
           {packageError ? (
             <div className="alert alert-danger py-2 small">{packageError}</div>
           ) : null}
@@ -504,7 +561,7 @@ export default function PackagesPage() {
                   step="1"
                   value={packageForm.num}
                   onChange={(event) =>
-                    setPackageForm({ ...packageForm, num: event.target.value })
+                    updatePackageForm({ ...packageForm, num: event.target.value })
                   }
                   required
                 />
@@ -521,7 +578,7 @@ export default function PackagesPage() {
                   step="0.01"
                   value={packageForm.width}
                   onChange={(event) =>
-                    setPackageForm({ ...packageForm, width: event.target.value })
+                    updatePackageForm({ ...packageForm, width: event.target.value })
                   }
                   required
                 />
@@ -538,7 +595,7 @@ export default function PackagesPage() {
                   step="0.01"
                   value={packageForm.height}
                   onChange={(event) =>
-                    setPackageForm({ ...packageForm, height: event.target.value })
+                    updatePackageForm({ ...packageForm, height: event.target.value })
                   }
                   required
                 />
@@ -555,7 +612,7 @@ export default function PackagesPage() {
                   step="0.01"
                   value={packageForm.length}
                   onChange={(event) =>
-                    setPackageForm({ ...packageForm, length: event.target.value })
+                    updatePackageForm({ ...packageForm, length: event.target.value })
                   }
                   required
                 />

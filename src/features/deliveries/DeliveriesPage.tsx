@@ -10,13 +10,15 @@ import {
   updateDeliveryStatus,
 } from '../../data/queries/deliveries';
 import { getPackages } from '../../data/queries/packages';
-import { getProjects } from '../../data/queries/projects';
+import { getProjectById, getProjects } from '../../data/queries/projects';
+import { useDraftForm } from '../../hooks/useDraftForm';
 import type {
   Delivery,
   DeliveryStatus,
   Package,
   Project,
 } from '../../types/entities';
+import { draftKeys } from '../../utils/drafts';
 import { formatDate } from '../../utils/format';
 
 const DELIVERY_STATUSES: DeliveryStatus[] = [
@@ -49,7 +51,13 @@ export default function DeliveriesPage() {
   const [filterProject, setFilterProject] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null);
-  const [form, setForm] = useState<DeliveryFormState>({ ...EMPTY_FORM });
+  const {
+    form,
+    update: updateForm,
+    load: loadForm,
+    clear: clearForm,
+    draftRestored,
+  } = useDraftForm<DeliveryFormState>({ ...EMPTY_FORM });
   const [formPackages, setFormPackages] = useState<Package[]>([]);
   const [formError, setFormError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -80,13 +88,42 @@ export default function DeliveriesPage() {
     projects.find((project) => project.id === projectId)?.name ?? 'Unknown project';
 
   const openAdd = () => {
-    setForm({
+    const fallback: DeliveryFormState = {
       ...EMPTY_FORM,
       expectedDate: new Date().toISOString().slice(0, 10),
-    });
-    setFormPackages([]);
+    };
+    const draft = loadForm(draftKeys.deliveryAdd, fallback);
+    const draftProjectId = Number(draft.projectId);
+    const project =
+      Number.isInteger(draftProjectId) && draftProjectId > 0
+        ? getProjectById(draftProjectId)
+        : undefined;
+    const packages = project ? getPackages({ projectId: project.id }) : [];
+    const availablePackageIds = new Set(packages.map((packageRecord) => packageRecord.id));
+    const draftPackageIds = Array.isArray(draft.packageIds) ? draft.packageIds : [];
+    const normalizedDraft = project
+      ? {
+          ...fallback,
+          ...draft,
+          packageIds: draftPackageIds.filter((id) => availablePackageIds.has(id)),
+        }
+      : { ...fallback };
+
+    updateForm(normalizedDraft);
+    setFormPackages(packages);
     setFormError('');
     setShowModal(true);
+  };
+
+  const closeModal = () => {
+    setFormError('');
+    setShowModal(false);
+  };
+
+  const discardDraft = () => {
+    clearForm({ ...EMPTY_FORM });
+    setFormError('');
+    setShowModal(false);
   };
 
   const handleProjectChange = (projectIdValue: string) => {
@@ -98,7 +135,7 @@ export default function DeliveriesPage() {
         ).padStart(3, '0')}`
       : '';
 
-    setForm((previous) => ({
+    updateForm((previous) => ({
       ...previous,
       projectId: projectIdValue,
       deliveryNo: suggestedDeliveryNo,
@@ -108,7 +145,7 @@ export default function DeliveriesPage() {
   };
 
   const togglePackage = (packageId: number) => {
-    setForm((previous) => ({
+    updateForm((previous) => ({
       ...previous,
       packageIds: previous.packageIds.includes(packageId)
         ? previous.packageIds.filter((id) => id !== packageId)
@@ -142,6 +179,7 @@ export default function DeliveriesPage() {
         status: form.status,
         packageIds: form.packageIds,
       });
+      clearForm({ ...EMPTY_FORM });
       setShowModal(false);
       setActionError('');
       refreshDeliveries();
@@ -416,16 +454,19 @@ export default function DeliveriesPage() {
       {showModal ? (
         <Modal
           title="Add Delivery"
-          onClose={() => setShowModal(false)}
+          onClose={closeModal}
           size="lg"
           footer={
             <>
               <button
-                className="btn btn-outline-secondary"
+                className="btn btn-outline-danger me-auto"
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={discardDraft}
               >
-                Cancel
+                Discard
+              </button>
+              <button className="btn btn-outline-secondary" type="button" onClick={closeModal}>
+                Close
               </button>
               <button
                 className="btn btn-primary"
@@ -438,6 +479,11 @@ export default function DeliveriesPage() {
             </>
           }
         >
+          {draftRestored ? (
+            <div className="alert alert-info py-2 small">
+              Unsaved draft restored. Close keeps it; Discard removes it.
+            </div>
+          ) : null}
           {formError ? <div className="alert alert-danger py-2 small">{formError}</div> : null}
           <form id="delivery-form" onSubmit={handleSubmit}>
             <div className="row g-3">
@@ -469,7 +515,7 @@ export default function DeliveriesPage() {
                   className="form-control"
                   value={form.deliveryNo}
                   onChange={(event) =>
-                    setForm({ ...form, deliveryNo: event.target.value })
+                    updateForm({ ...form, deliveryNo: event.target.value })
                   }
                   required
                 />
@@ -484,7 +530,7 @@ export default function DeliveriesPage() {
                   type="date"
                   value={form.expectedDate}
                   onChange={(event) =>
-                    setForm({ ...form, expectedDate: event.target.value })
+                    updateForm({ ...form, expectedDate: event.target.value })
                   }
                   required
                 />
@@ -498,7 +544,7 @@ export default function DeliveriesPage() {
                   className="form-select"
                   value={form.status}
                   onChange={(event) =>
-                    setForm({ ...form, status: event.target.value as DeliveryStatus })
+                    updateForm({ ...form, status: event.target.value as DeliveryStatus })
                   }
                 >
                   {DELIVERY_STATUSES.map((status) => (
