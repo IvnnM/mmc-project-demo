@@ -12,19 +12,19 @@ describe('project KPI calculations', () => {
     ).toBe(200_000);
   });
 
-  it('calculates delivery progress from Delivered and Confirmed deliveries', () => {
+  it('calculates delivery progress from Out for Delivery and Confirmed deliveries', () => {
     const deliveries: Array<Pick<Delivery, 'status'>> = [
-      { status: 'Delivered' },
+      { status: 'Out for Delivery' },
       { status: 'Confirmed' },
       { status: 'Pending' },
-      { status: 'In Transit' },
+      { status: 'At Warehouse' },
     ];
 
     expect(calculateDeliveryProgress(deliveries)).toBe(50);
     expect(calculateDeliveryProgress([])).toBe(0);
   });
 
-  it('does not decrease progress when a Delivered delivery becomes Confirmed', () => {
+  it('does not decrease progress when an Out for Delivery delivery becomes Confirmed', () => {
     const deliveries: Array<Pick<Delivery, 'status'>> = [
       { status: 'Pending' },
       { status: 'Pending' },
@@ -33,7 +33,7 @@ describe('project KPI calculations', () => {
     ];
     expect(calculateDeliveryProgress(deliveries)).toBe(0);
 
-    deliveries[0] = { status: 'Delivered' };
+    deliveries[0] = { status: 'Out for Delivery' };
     expect(calculateDeliveryProgress(deliveries)).toBe(25);
 
     deliveries[0] = { status: 'Confirmed' };

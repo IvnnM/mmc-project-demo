@@ -4,7 +4,11 @@ export type Role = 'SuperAdmin' | 'Viewer';
 
 export type ProjectStatus = 'Pending' | 'Ongoing' | 'Delivered' | 'Completed' | 'Cancelled';
 
-export type DeliveryStatus = 'Pending' | 'In Transit' | 'Delivered' | 'Confirmed';
+export type DeliveryStatus =
+  | 'Pending'
+  | 'At Warehouse'
+  | 'Out for Delivery'
+  | 'Confirmed';
 
 export type StockType = 'IN' | 'OUT';
 
@@ -62,6 +66,7 @@ export interface Delivery {
   confirmationToken: string;
   confirmedAt?: string;
   confirmationPhoto?: string;
+  stockDeductedAt?: string;
 }
 
 export interface StockTransaction {

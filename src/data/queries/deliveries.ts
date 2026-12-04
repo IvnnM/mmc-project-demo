@@ -1,9 +1,34 @@
-import type { Delivery, DeliveryStatus } from '../../types/entities';
+import type { Delivery, DeliveryStatus, StockType } from '../../types/entities';
 import { buildConfirmationUrl, generateConfirmationToken } from '../../utils/qr';
 import { getCollection, nextId, runTransaction, saveCollection } from '../db';
 import { normalizeDelivery } from '../normalize';
+import { getItems } from './items';
 import { getPackageById } from './packages';
 import { getProjectById } from './projects';
+import { addPackageStockTransactions } from './stockTransactions';
+
+const NEXT_DELIVERY_STATUS: Record<DeliveryStatus, DeliveryStatus | null> = {
+  Pending: 'At Warehouse',
+  'At Warehouse': 'Out for Delivery',
+  'Out for Delivery': 'Confirmed',
+  Confirmed: null,
+};
+
+/** Moves each package's item quantities between on-hand stock and the delivery. */
+function applyDeliveryStockMovement(delivery: Delivery, type: StockType): void {
+  for (const packageId of delivery.packageIds ?? []) {
+    const hasMovableItems = getItems({ packageId }).some((item) => item.quantity > 0);
+    if (!hasMovableItems) continue;
+
+    addPackageStockTransactions({
+      projectId: delivery.projectId,
+      packageId,
+      packageCount: 1,
+      type,
+      reference: `Delivery ${delivery.deliveryNo}`,
+    });
+  }
+}
 
 function readDeliveries(): Delivery[] {
   return getCollection<Delivery>('deliveries').map((delivery) => normalizeDelivery(delivery));
@@ -76,6 +101,9 @@ export function addDelivery(input: DeliveryInput): Delivery {
       qrCode: buildConfirmationUrl(id, confirmationToken),
       confirmationToken,
     };
+
+    applyDeliveryStockMovement(delivery, 'OUT');
+    delivery.stockDeductedAt = new Date().toISOString();
 
     saveCollection('deliveries', [...deliveries, delivery]);
     return delivery;
@@ -154,8 +182,12 @@ export function updateDeliveryStatus(
   });
 }
 
-export function confirmDelivery(id: number, token: string, photo: string): Delivery {
-  if (!photo.startsWith('data:image/')) {
+export function advanceDelivery(
+  id: number,
+  token: string,
+  photo?: string,
+): Delivery {
+  if (photo !== undefined && !photo.startsWith('data:image/')) {
     throw new Error('A confirmation photo is required.');
   }
 
@@ -167,13 +199,19 @@ export function confirmDelivery(id: number, token: string, photo: string): Deliv
     if (!delivery.confirmationToken || delivery.confirmationToken !== token) {
       throw new Error('Invalid or missing confirmation link.');
     }
-    if (delivery.status === 'Confirmed') return delivery;
+
+    const nextStatus = NEXT_DELIVERY_STATUS[delivery.status];
+    if (!nextStatus) return delivery;
+    if (nextStatus === 'Confirmed' && !photo) {
+      throw new Error('A confirmation photo is required.');
+    }
 
     const updated: Delivery = {
       ...delivery,
-      status: 'Confirmed',
-      confirmedAt: new Date().toISOString(),
-      confirmationPhoto: photo,
+      status: nextStatus,
+      ...(nextStatus === 'Confirmed'
+        ? { confirmedAt: new Date().toISOString(), confirmationPhoto: photo }
+        : {}),
     };
     deliveries[index] = updated;
     saveCollection('deliveries', deliveries);
@@ -184,10 +222,16 @@ export function confirmDelivery(id: number, token: string, photo: string): Deliv
 export function deleteDelivery(id: number): boolean {
   return runTransaction(() => {
     const deliveries = readDeliveries();
-    if (!deliveries.some((delivery) => delivery.id === id)) return false;
+    const delivery = deliveries.find((record) => record.id === id);
+    if (!delivery) return false;
+
+    if (delivery.stockDeductedAt) {
+      applyDeliveryStockMovement(delivery, 'IN');
+    }
+
     saveCollection(
       'deliveries',
-      deliveries.filter((delivery) => delivery.id !== id),
+      deliveries.filter((record) => record.id !== id),
     );
     return true;
   });

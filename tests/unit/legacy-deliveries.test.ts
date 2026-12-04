@@ -57,7 +57,7 @@ describe('legacy delivery normalization', () => {
     expect(deliveries[0]?.packageIds).toEqual([]);
     expect(getDeliveryById(99)?.packageIds).toEqual([]);
 
-    const updated = updateDeliveryStatus(99, 'Delivered');
+    const updated = updateDeliveryStatus(99, 'Out for Delivery');
     expect(updated?.packageIds).toEqual([]);
 
     const stored = JSON.parse(

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   addDelivery,
-  confirmDelivery,
+  advanceDelivery,
+  deleteDelivery,
   getDeliveries,
   getDeliveryById,
   updateDeliveryStatus,
@@ -177,21 +178,30 @@ describe('data queries', () => {
     expect(getDeliveries({ projectId: firstProject.id })).toHaveLength(1);
   });
 
-  it('confirms a delivery only with the exact token and a photo', () => {
+  it('advances a delivery through each scan and confirms with a photo', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const delivery = createDelivery(project.id, [packageRecord.id]);
 
     expect(() =>
-      confirmDelivery(delivery.id, String(delivery.id), 'data:image/png;base64,abc'),
+      advanceDelivery(delivery.id, String(delivery.id)),
     ).toThrow(/Invalid/);
     expect(getDeliveryById(delivery.id)?.status).toBe('Pending');
 
+    const atWarehouse = advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(atWarehouse.status).toBe('At Warehouse');
+
+    const outForDelivery = advanceDelivery(
+      delivery.id,
+      delivery.confirmationToken,
+    );
+    expect(outForDelivery.status).toBe('Out for Delivery');
+
     expect(() =>
-      confirmDelivery(delivery.id, delivery.confirmationToken, 'not-an-image'),
+      advanceDelivery(delivery.id, delivery.confirmationToken, 'not-an-image'),
     ).toThrow(/photo/);
 
-    const confirmed = confirmDelivery(
+    const confirmed = advanceDelivery(
       delivery.id,
       delivery.confirmationToken,
       'data:image/png;base64,abc',
@@ -200,9 +210,13 @@ describe('data queries', () => {
     expect(confirmed.status).toBe('Confirmed');
     expect(confirmed.confirmationPhoto).toBe('data:image/png;base64,abc');
     expect(confirmed.confirmedAt).toBeTruthy();
+
+    expect(advanceDelivery(delivery.id, delivery.confirmationToken).status).toBe(
+      'Confirmed',
+    );
   });
 
-  it('keeps on-hand stock unchanged when a delivery is confirmed', () => {
+  it('deducts package quantities from on-hand stock when a delivery is added', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 50 });
@@ -217,26 +231,48 @@ describe('data queries', () => {
     expect(getStockOnHand(item.id)).toBe(100);
 
     const delivery = createDelivery(project.id, [packageRecord.id]);
-    const confirmed = confirmDelivery(
+
+    expect(delivery.stockDeductedAt).toBeTruthy();
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    const stockOut = getStockTransactions({
+      packageId: packageRecord.id,
+      itemId: item.id,
+    }).filter((transaction) => transaction.type === 'OUT');
+    expect(stockOut).toHaveLength(1);
+    expect(stockOut[0]?.quantity).toBe(50);
+    expect(stockOut[0]?.packageCount).toBe(1);
+    expect(stockOut[0]?.reference).toContain(delivery.deliveryNo);
+
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    const confirmed = advanceDelivery(
       delivery.id,
       delivery.confirmationToken,
       'data:image/png;base64,abc',
     );
 
     expect(confirmed.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(100);
+    expect(getStockOnHand(item.id)).toBe(50);
     expect(
       getStockTransactions({ packageId: packageRecord.id }).filter(
         (transaction) => transaction.type === 'OUT',
       ),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
+  });
 
-    confirmDelivery(
-      delivery.id,
-      delivery.confirmationToken,
-      'data:image/png;base64,abc',
+  it('blocks adding a delivery without enough package stock', () => {
+    const project = createProject();
+    const packageRecord = createPackage(project.id);
+    const item = createItem(packageRecord.id, { quantity: 40 });
+
+    expect(() => createDelivery(project.id, [packageRecord.id])).toThrow(
+      /Insufficient/,
     );
-    expect(getStockOnHand(item.id)).toBe(100);
+
+    expect(getDeliveries()).toHaveLength(0);
+    expect(getStockOnHand(item.id)).toBe(0);
+    expect(getStockTransactions({ packageId: packageRecord.id })).toHaveLength(0);
   });
 
   it('does not adjust stock when a delivery status changes', () => {
@@ -252,15 +288,40 @@ describe('data queries', () => {
       reference: 'DR-2',
     });
     const delivery = createDelivery(project.id, [packageRecord.id]);
+    expect(getStockOnHand(item.id)).toBe(30);
 
     expect(updateDeliveryStatus(delivery.id, 'Confirmed')?.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(60);
+    expect(getStockOnHand(item.id)).toBe(30);
 
-    expect(updateDeliveryStatus(delivery.id, 'Delivered')?.status).toBe('Delivered');
-    expect(getStockOnHand(item.id)).toBe(60);
+    expect(updateDeliveryStatus(delivery.id, 'Out for Delivery')?.status).toBe(
+      'Out for Delivery',
+    );
+    expect(getStockOnHand(item.id)).toBe(30);
 
-    expect(updateDeliveryStatus(delivery.id, 'Confirmed')?.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(60);
+    expect(updateDeliveryStatus(delivery.id, 'At Warehouse')?.status).toBe(
+      'At Warehouse',
+    );
+    expect(getStockOnHand(item.id)).toBe(30);
+  });
+
+  it('restores stock when a delivery is deleted', () => {
+    const project = createProject();
+    const packageRecord = createPackage(project.id);
+    const item = createItem(packageRecord.id, { quantity: 50 });
+
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 1,
+      type: 'IN',
+      reference: 'DR-1',
+    });
+    const delivery = createDelivery(project.id, [packageRecord.id]);
+    expect(getStockOnHand(item.id)).toBe(0);
+
+    expect(deleteDelivery(delivery.id)).toBe(true);
+    expect(getDeliveries()).toHaveLength(0);
+    expect(getStockOnHand(item.id)).toBe(50);
   });
 
   it('tracks on-hand stock from transactions without changing package quantities', () => {
@@ -415,7 +476,6 @@ describe('data queries', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 5 });
-    const delivery = createDelivery(project.id, [packageRecord.id]);
     addStockTransaction({
       projectId: project.id,
       packageId: packageRecord.id,
@@ -424,7 +484,10 @@ describe('data queries', () => {
       quantity: 5,
       reference: 'DR-1',
     });
-    confirmDelivery(
+    const delivery = createDelivery(project.id, [packageRecord.id]);
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    advanceDelivery(
       delivery.id,
       delivery.confirmationToken,
       'data:image/png;base64,abc',
@@ -435,7 +498,7 @@ describe('data queries', () => {
       packages: 1,
       items: 1,
       deliveries: 1,
-      stockTransactions: 1,
+      stockTransactions: 2,
       confirmationPhotos: 1,
     });
 

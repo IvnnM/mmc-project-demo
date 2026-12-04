@@ -26,7 +26,8 @@ export default function OverviewPage() {
   const deliveries = getDeliveries({ projectId: project.id });
   const items = getItems({ projectId: project.id });
   const deliveredCount = deliveries.filter(
-    (delivery) => delivery.status === 'Delivered' || delivery.status === 'Confirmed',
+    (delivery) =>
+      delivery.status === 'Out for Delivery' || delivery.status === 'Confirmed',
   ).length;
   const progress = calculateDeliveryProgress(deliveries);
   const outstanding = calculateOutstanding(project);

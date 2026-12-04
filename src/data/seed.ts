@@ -1,5 +1,6 @@
 import type {
   Delivery,
+  DeliveryStatus,
   Item,
   Package,
   Project,
@@ -10,7 +11,7 @@ import { getCollection, nextId, saveCollection } from "./db";
 
 export const INITIAL_DATA_KEY = "pgd:seed:v1:baseline";
 const SEED_VERSION_KEY = "pgd:seed:v1:version";
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 
 export interface SeedCollections {
   projects: Project[];
@@ -272,7 +273,7 @@ export const INITIAL_DATA: SeedCollections = {
       projectId: 3,
       deliveryNo: "DEL-03-001",
       expectedDate: "2024-03-15",
-      status: "Delivered",
+      status: "Out for Delivery",
       packageIds: [6],
       qrCode: buildConfirmationUrl(1, "seed-token-1"),
       confirmationToken: "seed-token-1",
@@ -527,6 +528,23 @@ function migrateVersionFourPackageNumbers(target: SeedCollections): boolean {
   return changed;
 }
 
+function migrateVersionFiveDeliveryStatuses(target: SeedCollections): boolean {
+  let changed = false;
+  const legacyStatuses: Record<string, DeliveryStatus> = {
+    "In Transit": "At Warehouse",
+    Delivered: "Out for Delivery",
+  };
+
+  target.deliveries = target.deliveries.map((delivery) => {
+    const nextStatus = legacyStatuses[delivery.status as string];
+    if (!nextStatus) return delivery;
+    changed = true;
+    return { ...delivery, status: nextStatus };
+  });
+
+  return changed;
+}
+
 /**
  * Captures the dataset that existed when the app first ran as protected
  * initial data. Fresh browsers receive the demo dataset above. A baseline is
@@ -569,6 +587,13 @@ export function ensureInitialData(): void {
       migrateVersionFourPackageNumbers(baseline) || baselineChanged;
     currentChanged =
       migrateVersionFourPackageNumbers(current) || currentChanged;
+  }
+
+  if (version < 5) {
+    baselineChanged =
+      migrateVersionFiveDeliveryStatuses(baseline) || baselineChanged;
+    currentChanged =
+      migrateVersionFiveDeliveryStatuses(current) || currentChanged;
   }
 
   if (baselineChanged) writeBaseline(baseline);

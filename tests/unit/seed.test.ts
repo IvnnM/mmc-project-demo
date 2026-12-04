@@ -114,7 +114,7 @@ describe('initial data baseline', () => {
         projectId: 1,
         deliveryNo: 'DEL-01-001',
         expectedDate: '2024-03-15',
-        status: 'Delivered',
+        status: 'Out for Delivery',
         packageIds: [1, 2],
         qrCode: 'http://localhost/#/confirm?deliveryId=1&token=seed-token-1',
         confirmationToken: 'seed-token-1',
@@ -206,5 +206,41 @@ describe('initial data baseline', () => {
     const restored = getCollection<Package>('packages');
     expect(restored.find((pkg) => pkg.id === 4)?.num).toBe(2);
     expect(restored.find((pkg) => pkg.id === 7)?.num).toBe(201);
+  });
+
+  it('migrates legacy delivery statuses to the scan stages', () => {
+    const legacyDeliveries = INITIAL_DATA.deliveries.map((delivery, index) => ({
+      ...delivery,
+      status: index === 0 ? 'In Transit' : 'Delivered',
+    })) as unknown as Delivery[];
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', INITIAL_DATA.packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', legacyDeliveries);
+    localStorage.setItem(
+      INITIAL_DATA_KEY,
+      JSON.stringify({
+        projects: INITIAL_DATA.projects,
+        packages: INITIAL_DATA.packages,
+        items: INITIAL_DATA.items,
+        deliveries: legacyDeliveries,
+        stockTransactions: [],
+      }),
+    );
+    localStorage.setItem('pgd:seed:v1:version', '4');
+
+    ensureInitialData();
+
+    expect(
+      getCollection<Delivery>('deliveries').map((delivery) => delivery.status),
+    ).toEqual(['At Warehouse', 'Out for Delivery']);
+
+    clearAllData();
+    restoreInitialData();
+
+    expect(
+      getCollection<Delivery>('deliveries').map((delivery) => delivery.status),
+    ).toEqual(['At Warehouse', 'Out for Delivery']);
   });
 });

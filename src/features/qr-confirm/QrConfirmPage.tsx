@@ -6,13 +6,49 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../../components/StatusBadge';
-import { confirmDelivery, getDeliveryById } from '../../data/queries/deliveries';
+import { advanceDelivery, getDeliveryById } from '../../data/queries/deliveries';
 import { getPackageById } from '../../data/queries/packages';
 import { getProjectById } from '../../data/queries/projects';
-import type { Delivery, Package, Project } from '../../types/entities';
+import type {
+  Delivery,
+  DeliveryStatus,
+  Package,
+  Project,
+} from '../../types/entities';
 import { formatDate, formatDateTime } from '../../utils/format';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+
+const NEXT_STEP: Record<
+  Exclude<DeliveryStatus, 'Confirmed'>,
+  { next: DeliveryStatus; title: string; description: string; action: string }
+> = {
+  Pending: {
+    next: 'At Warehouse',
+    title: 'Receive at Warehouse',
+    description: 'Confirm the package has arrived at the warehouse.',
+    action: 'Mark as At Warehouse',
+  },
+  'At Warehouse': {
+    next: 'Out for Delivery',
+    title: 'Dispatch for Delivery',
+    description: 'Confirm the package is leaving the warehouse for delivery.',
+    action: 'Mark as Out for Delivery',
+  },
+  'Out for Delivery': {
+    next: 'Confirmed',
+    title: 'Confirm Delivery',
+    description: 'Attach a photo showing the delivered package, then confirm.',
+    action: 'Confirm Delivery',
+  },
+};
+
+const STEP_NUMBER: Record<DeliveryStatus, number> = {
+  Pending: 1,
+  'At Warehouse': 2,
+  'Out for Delivery': 3,
+  Confirmed: 3,
+};
 
 export default function QrConfirmPage() {
   const [searchParams] = useSearchParams();
@@ -83,10 +119,14 @@ export default function QrConfirmPage() {
     reader.readAsDataURL(file);
   };
 
+  const step =
+    delivery && delivery.status !== 'Confirmed' ? NEXT_STEP[delivery.status] : undefined;
+  const requiresPhoto = step?.next === 'Confirmed';
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!delivery) return;
-    if (!photo) {
+    if (!delivery || !step) return;
+    if (requiresPhoto && !photo) {
       setError('Attach a photo of the delivered package before confirming.');
       return;
     }
@@ -94,14 +134,18 @@ export default function QrConfirmPage() {
     setSubmitting(true);
     setError('');
     try {
-      const updated = confirmDelivery(delivery.id, token, photo);
+      const updated = advanceDelivery(
+        delivery.id,
+        token,
+        requiresPhoto ? photo : undefined,
+      );
       setDelivery(updated);
       setProject(getProjectById(updated.projectId));
     } catch (reason) {
       setError(
         reason instanceof Error
           ? reason.message
-          : 'Unable to confirm the delivery. Please try again.',
+          : 'Unable to update the delivery. Please try again.',
       );
     } finally {
       setSubmitting(false);
@@ -134,7 +178,7 @@ export default function QrConfirmPage() {
           <div className="display-6 text-primary mb-1">
             <i className="bi bi-box-seam" />
           </div>
-          <h1 className="h4 mb-1">Delivery Confirmation</h1>
+          <h1 className="h4 mb-1">Delivery Tracking</h1>
           <p className="text-muted mb-0">PhilGEPS Procurement Tracker</p>
         </div>
 
@@ -190,35 +234,35 @@ export default function QrConfirmPage() {
                   />
                 ) : null}
               </div>
-            ) : (
+            ) : step ? (
               <>
-                <h2 className="h6">Confirm this delivery</h2>
-                <p className="text-muted small">
-                  Attach a photo showing the delivered package, then confirm. The delivery
-                  status changes only after the photo is saved successfully, and the package
-                  items are deducted from on-hand stock.
-                </p>
+                <h2 className="h6">
+                  Step {STEP_NUMBER[delivery.status]} of 3 · {step.title}
+                </h2>
+                <p className="text-muted small">{step.description}</p>
 
                 {error ? <div className="alert alert-danger py-2 small">{error}</div> : null}
 
                 <form onSubmit={handleSubmit}>
-                  <div className="mb-3">
-                    <label className="form-label" htmlFor="confirmation-photo">
-                      Confirmation Photo
-                    </label>
-                    <input
-                      id="confirmation-photo"
-                      className="form-control"
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      required
-                      data-testid="confirmation-photo"
-                    />
-                    <div className="form-text">
-                      Image files up to 2 MB. {fileName ? `Selected: ${fileName}` : ''}
+                  {requiresPhoto ? (
+                    <div className="mb-3">
+                      <label className="form-label" htmlFor="confirmation-photo">
+                        Confirmation Photo
+                      </label>
+                      <input
+                        id="confirmation-photo"
+                        className="form-control"
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        required
+                        data-testid="confirmation-photo"
+                      />
+                      <div className="form-text">
+                        Image files up to 2 MB. {fileName ? `Selected: ${fileName}` : ''}
+                      </div>
                     </div>
-                  </div>
+                  ) : null}
 
                   {photo ? (
                     <img
@@ -231,14 +275,14 @@ export default function QrConfirmPage() {
                   <button
                     className="btn btn-success w-100"
                     type="submit"
-                    disabled={submitting || !photo}
+                    disabled={submitting || (requiresPhoto && !photo)}
                     data-testid="submit-confirmation"
                   >
-                    {submitting ? 'Confirming…' : 'Confirm Delivery'}
+                    {submitting ? 'Saving…' : step.action}
                   </button>
                 </form>
               </>
-            )}
+            ) : null}
           </div>
         </div>
 

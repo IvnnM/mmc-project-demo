@@ -23,8 +23,8 @@ import { formatDate } from '../../utils/format';
 
 const DELIVERY_STATUSES: DeliveryStatus[] = [
   'Pending',
-  'In Transit',
-  'Delivered',
+  'At Warehouse',
+  'Out for Delivery',
   'Confirmed',
 ];
 

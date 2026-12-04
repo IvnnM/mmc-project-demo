@@ -245,7 +245,7 @@ test('manual package entry uses the displayed package number', async ({ page }) 
   await page.getByTestId('load-package').click();
 
   await expect(page.getByRole('heading', { name: 'Package #201' })).toBeVisible();
-  await expect(page.getByRole('cell', { name: /Armchair/ })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /Notebook/ })).toBeVisible();
 });
 
 test('full flow: login, project, package, QR stock, delivery, and anonymous confirmation', async ({
@@ -287,11 +287,21 @@ test('full flow: login, project, package, QR stock, delivery, and anonymous conf
   const confirmationPage = await context.newPage();
   await confirmationPage.goto(confirmationUrl);
   await expect(
-    confirmationPage.getByRole('heading', { name: 'Delivery Confirmation' }),
+    confirmationPage.getByRole('heading', { name: 'Delivery Tracking' }),
   ).toBeVisible();
   expect(
     await confirmationPage.evaluate(() => localStorage.getItem('pgd:v1:session')),
   ).toBeNull();
+
+  await confirmationPage.getByTestId('submit-confirmation').click();
+  await expect(
+    confirmationPage.getByText('At Warehouse', { exact: true }),
+  ).toBeVisible();
+
+  await confirmationPage.getByTestId('submit-confirmation').click();
+  await expect(
+    confirmationPage.getByText('Out for Delivery', { exact: true }),
+  ).toBeVisible();
 
   await confirmationPage.getByTestId('confirmation-photo').setInputFiles({
     name: 'proof.png',

@@ -2,10 +2,15 @@ import type { Delivery, DeliveryStatus } from '../types/entities';
 
 const DELIVERY_STATUSES: readonly DeliveryStatus[] = [
   'Pending',
-  'In Transit',
-  'Delivered',
+  'At Warehouse',
+  'Out for Delivery',
   'Confirmed',
 ];
+
+const LEGACY_DELIVERY_STATUSES: Record<string, DeliveryStatus> = {
+  'In Transit': 'At Warehouse',
+  Delivered: 'Out for Delivery',
+};
 
 interface LegacyDelivery extends Delivery {
   packageId?: unknown;
@@ -58,7 +63,10 @@ function normalizePackageIds(record: LegacyDelivery): number[] {
  */
 export function normalizeDelivery(record: Delivery): Delivery {
   const legacy = record as LegacyDelivery;
-  const status = DELIVERY_STATUSES.includes(legacy.status) ? legacy.status : 'Pending';
+  const rawStatus = legacy.status as string;
+  const status = DELIVERY_STATUSES.includes(rawStatus as DeliveryStatus)
+    ? (rawStatus as DeliveryStatus)
+    : LEGACY_DELIVERY_STATUSES[rawStatus] ?? 'Pending';
 
   return {
     ...record,
