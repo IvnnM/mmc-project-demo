@@ -62,7 +62,6 @@ export interface Delivery {
   confirmationToken: string;
   confirmedAt?: string;
   confirmationPhoto?: string;
-  stockPostedAt?: string;
 }
 
 export interface StockTransaction {

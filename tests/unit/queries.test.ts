@@ -202,7 +202,7 @@ describe('data queries', () => {
     expect(confirmed.confirmedAt).toBeTruthy();
   });
 
-  it('deducts package quantities from on-hand stock when a delivery is confirmed', () => {
+  it('keeps on-hand stock unchanged when a delivery is confirmed', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 50 });
@@ -224,51 +224,22 @@ describe('data queries', () => {
     );
 
     expect(confirmed.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(50);
-
-    const stockOut = getStockTransactions({
-      packageId: packageRecord.id,
-      itemId: item.id,
-    }).filter((transaction) => transaction.type === 'OUT');
-    expect(stockOut).toHaveLength(1);
-    expect(stockOut[0]?.quantity).toBe(50);
-    expect(stockOut[0]?.packageCount).toBe(1);
-    expect(stockOut[0]?.reference).toContain(delivery.deliveryNo);
+    expect(getStockOnHand(item.id)).toBe(100);
+    expect(
+      getStockTransactions({ packageId: packageRecord.id }).filter(
+        (transaction) => transaction.type === 'OUT',
+      ),
+    ).toHaveLength(0);
 
     confirmDelivery(
       delivery.id,
       delivery.confirmationToken,
       'data:image/png;base64,abc',
     );
-    expect(getStockOnHand(item.id)).toBe(50);
-    expect(
-      getStockTransactions({ packageId: packageRecord.id }).filter(
-        (transaction) => transaction.type === 'OUT',
-      ),
-    ).toHaveLength(1);
+    expect(getStockOnHand(item.id)).toBe(100);
   });
 
-  it('blocks delivery confirmation without enough package stock', () => {
-    const project = createProject();
-    const packageRecord = createPackage(project.id);
-    const item = createItem(packageRecord.id, { quantity: 40 });
-    const delivery = createDelivery(project.id, [packageRecord.id]);
-
-    expect(() =>
-      confirmDelivery(
-        delivery.id,
-        delivery.confirmationToken,
-        'data:image/png;base64,abc',
-      ),
-    ).toThrow(/Insufficient/);
-
-    expect(getDeliveryById(delivery.id)?.status).toBe('Pending');
-    expect(getDeliveryById(delivery.id)?.confirmationPhoto).toBeUndefined();
-    expect(getStockOnHand(item.id)).toBe(0);
-    expect(getStockTransactions({ packageId: packageRecord.id })).toHaveLength(0);
-  });
-
-  it('adjusts stock when a delivery is confirmed or reopened through status updates', () => {
+  it('does not adjust stock when a delivery status changes', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 30 });
@@ -283,13 +254,13 @@ describe('data queries', () => {
     const delivery = createDelivery(project.id, [packageRecord.id]);
 
     expect(updateDeliveryStatus(delivery.id, 'Confirmed')?.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(60);
 
     expect(updateDeliveryStatus(delivery.id, 'Delivered')?.status).toBe('Delivered');
     expect(getStockOnHand(item.id)).toBe(60);
 
     expect(updateDeliveryStatus(delivery.id, 'Confirmed')?.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(60);
   });
 
   it('tracks on-hand stock from transactions without changing package quantities', () => {
@@ -464,7 +435,7 @@ describe('data queries', () => {
       packages: 1,
       items: 1,
       deliveries: 1,
-      stockTransactions: 2,
+      stockTransactions: 1,
       confirmationPhotos: 1,
     });
 
