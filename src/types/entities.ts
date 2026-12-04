@@ -62,6 +62,8 @@ export interface Delivery {
   expectedDate: string;
   status: DeliveryStatus;
   packageIds: number[];
+  /** Number of copies of each package included in the delivery. */
+  packageQuantities?: Record<number, number>;
   qrCode: string;
   confirmationToken: string;
   confirmedAt?: string;

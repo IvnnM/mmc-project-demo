@@ -9,7 +9,7 @@ import {
   getDeliveries,
   updateDeliveryStatus,
 } from '../../data/queries/deliveries';
-import { getPackages } from '../../data/queries/packages';
+import { getPackageById, getPackages } from '../../data/queries/packages';
 import { getProjectById, getProjects } from '../../data/queries/projects';
 import { useDraftForm } from '../../hooks/useDraftForm';
 import type {
@@ -34,6 +34,7 @@ interface DeliveryFormState {
   expectedDate: string;
   status: DeliveryStatus;
   packageIds: number[];
+  packageQuantities: Record<number, number>;
 }
 
 const EMPTY_FORM: DeliveryFormState = {
@@ -42,6 +43,7 @@ const EMPTY_FORM: DeliveryFormState = {
   expectedDate: '',
   status: 'Pending',
   packageIds: [],
+  packageQuantities: {},
 };
 
 export default function DeliveriesPage() {
@@ -101,11 +103,20 @@ export default function DeliveriesPage() {
     const packages = project ? getPackages({ projectId: project.id }) : [];
     const availablePackageIds = new Set(packages.map((packageRecord) => packageRecord.id));
     const draftPackageIds = Array.isArray(draft.packageIds) ? draft.packageIds : [];
+    const draftQuantities = draft.packageQuantities ?? {};
+    const packageIds = draftPackageIds.filter((id) => availablePackageIds.has(id));
+    const packageQuantities: Record<number, number> = {};
+    for (const packageId of packageIds) {
+      const quantity = Number(draftQuantities[packageId]);
+      packageQuantities[packageId] =
+        Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+    }
     const normalizedDraft = project
       ? {
           ...fallback,
           ...draft,
-          packageIds: draftPackageIds.filter((id) => availablePackageIds.has(id)),
+          packageIds,
+          packageQuantities,
         }
       : { ...fallback };
 
@@ -140,18 +151,59 @@ export default function DeliveriesPage() {
       projectId: projectIdValue,
       deliveryNo: suggestedDeliveryNo,
       packageIds: [],
+      packageQuantities: {},
     }));
     setFormPackages(packages);
   };
 
   const togglePackage = (packageId: number) => {
+    updateForm((previous) => {
+      if (previous.packageIds.includes(packageId)) {
+        const packageQuantities = { ...previous.packageQuantities };
+        delete packageQuantities[packageId];
+        return {
+          ...previous,
+          packageIds: previous.packageIds.filter((id) => id !== packageId),
+          packageQuantities,
+        };
+      }
+
+      return {
+        ...previous,
+        packageIds: [...previous.packageIds, packageId],
+        packageQuantities: { ...previous.packageQuantities, [packageId]: 1 },
+      };
+    });
+  };
+
+  const updatePackageQuantity = (packageId: number, value: string) => {
+    const quantity = Number(value);
     updateForm((previous) => ({
       ...previous,
-      packageIds: previous.packageIds.includes(packageId)
-        ? previous.packageIds.filter((id) => id !== packageId)
-        : [...previous.packageIds, packageId],
+      packageQuantities: {
+        ...previous.packageQuantities,
+        [packageId]:
+          Number.isInteger(quantity) && quantity > 0 ? quantity : 1,
+      },
     }));
   };
+
+  const packageTotal = (delivery: Delivery) =>
+    delivery.packageIds.reduce(
+      (total, packageId) =>
+        total + (delivery.packageQuantities?.[packageId] ?? 1),
+      0,
+    );
+
+  const packageSummary = (delivery: Delivery) =>
+    delivery.packageIds
+      .map((packageId) => {
+        const packageRecord = getPackageById(packageId);
+        return `#${packageRecord?.num ?? packageId} × ${
+          delivery.packageQuantities?.[packageId] ?? 1
+        }`;
+      })
+      .join(', ');
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -171,6 +223,16 @@ export default function DeliveriesPage() {
       return;
     }
 
+    const packageQuantities: Record<number, number> = {};
+    for (const packageId of form.packageIds) {
+      const quantity = form.packageQuantities[packageId] ?? 1;
+      if (!Number.isInteger(quantity) || quantity <= 0) {
+        setFormError('Each selected package must have a quantity of at least 1.');
+        return;
+      }
+      packageQuantities[packageId] = quantity;
+    }
+
     try {
       addDelivery({
         projectId,
@@ -178,6 +240,7 @@ export default function DeliveriesPage() {
         expectedDate: form.expectedDate,
         status: form.status,
         packageIds: form.packageIds,
+        packageQuantities,
       });
       clearForm({ ...EMPTY_FORM });
       setShowModal(false);
@@ -310,7 +373,7 @@ export default function DeliveriesPage() {
                           <td className="fw-semibold">{delivery.deliveryNo}</td>
                           <td>{projectName(delivery.projectId)}</td>
                           <td>{formatDate(delivery.expectedDate)}</td>
-                          <td className="text-end">{delivery.packageIds?.length ?? 0}</td>
+                          <td className="text-end">{packageTotal(delivery)}</td>
                           <td>
                             {canWrite ? (
                               <select
@@ -391,7 +454,10 @@ export default function DeliveriesPage() {
                   </div>
                   <div className="col-6">
                     <div className="small text-muted">Packages</div>
-                    <div>{selectedDelivery.packageIds?.length ?? 0}</div>
+                    <div>{packageTotal(selectedDelivery)}</div>
+                    <div className="small text-muted">
+                      {packageSummary(selectedDelivery)}
+                    </div>
                   </div>
                 </div>
 
@@ -565,24 +631,57 @@ export default function DeliveriesPage() {
                     className="border rounded p-2"
                     style={{ maxHeight: '180px', overflowY: 'auto' }}
                   >
-                    {formPackages.map((packageRecord) => (
-                      <div className="form-check" key={packageRecord.id}>
-                        <input
-                          className="form-check-input"
-                          type="checkbox"
-                          id={`delivery-package-${packageRecord.id}`}
-                          checked={form.packageIds.includes(packageRecord.id)}
-                          onChange={() => togglePackage(packageRecord.id)}
-                        />
-                        <label
-                          className="form-check-label"
-                          htmlFor={`delivery-package-${packageRecord.id}`}
+                    {formPackages.map((packageRecord) => {
+                      const selected = form.packageIds.includes(packageRecord.id);
+                      return (
+                        <div
+                          className="d-flex align-items-center justify-content-between gap-2 py-1"
+                          key={packageRecord.id}
                         >
-                          Package #{packageRecord.num} ({packageRecord.width} ×{' '}
-                          {packageRecord.height} × {packageRecord.length})
-                        </label>
-                      </div>
-                    ))}
+                          <div className="form-check mb-0">
+                            <input
+                              className="form-check-input"
+                              type="checkbox"
+                              id={`delivery-package-${packageRecord.id}`}
+                              checked={selected}
+                              onChange={() => togglePackage(packageRecord.id)}
+                            />
+                            <label
+                              className="form-check-label"
+                              htmlFor={`delivery-package-${packageRecord.id}`}
+                            >
+                              Package #{packageRecord.num} ({packageRecord.width} ×{' '}
+                              {packageRecord.height} × {packageRecord.length})
+                            </label>
+                          </div>
+                          {selected ? (
+                            <div
+                              className="input-group input-group-sm flex-shrink-0"
+                              style={{ width: '110px' }}
+                            >
+                              <span className="input-group-text">Qty</span>
+                              <input
+                                className="form-control"
+                                type="number"
+                                min={1}
+                                step={1}
+                                aria-label={`Quantity for Package #${packageRecord.num}`}
+                                data-testid={`delivery-package-qty-${packageRecord.id}`}
+                                value={
+                                  form.packageQuantities[packageRecord.id] ?? 1
+                                }
+                                onChange={(event) =>
+                                  updatePackageQuantity(
+                                    packageRecord.id,
+                                    event.target.value,
+                                  )
+                                }
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -57,6 +57,19 @@ function normalizePackageIds(record: LegacyDelivery): number[] {
   return [...new Set(packageIds)];
 }
 
+function normalizePackageQuantities(
+  record: Delivery,
+  packageIds: number[],
+): Record<number, number> {
+  const quantities: Record<number, number> = {};
+  for (const packageId of packageIds) {
+    const value = record.packageQuantities?.[packageId];
+    quantities[packageId] =
+      typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 1;
+  }
+  return quantities;
+}
+
 /**
  * Normalizes records written by older app versions or incomplete local data.
  * Reads must never assume that every persisted delivery has the current shape.
@@ -67,6 +80,7 @@ export function normalizeDelivery(record: Delivery): Delivery {
   const status = DELIVERY_STATUSES.includes(rawStatus as DeliveryStatus)
     ? (rawStatus as DeliveryStatus)
     : LEGACY_DELIVERY_STATUSES[rawStatus] ?? 'Pending';
+  const packageIds = normalizePackageIds(legacy);
 
   return {
     ...record,
@@ -76,7 +90,8 @@ export function normalizeDelivery(record: Delivery): Delivery {
         : `DEL-${record.id}`,
     expectedDate: typeof record.expectedDate === 'string' ? record.expectedDate : '',
     status,
-    packageIds: normalizePackageIds(legacy),
+    packageIds,
+    packageQuantities: normalizePackageQuantities(record, packageIds),
     qrCode: typeof record.qrCode === 'string' ? record.qrCode : '',
     confirmationToken:
       typeof record.confirmationToken === 'string' ? record.confirmationToken : '',

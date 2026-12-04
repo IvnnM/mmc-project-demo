@@ -84,7 +84,11 @@ function createItem(
 function createDelivery(
   projectId: number,
   packageIds: number[],
-  overrides: Partial<{ deliveryNo: string; expectedDate: string }> = {},
+  overrides: Partial<{
+    deliveryNo: string;
+    expectedDate: string;
+    packageQuantities: Record<number, number>;
+  }> = {},
 ) {
   return addDelivery({
     projectId,
@@ -259,6 +263,104 @@ describe('data queries', () => {
         (transaction) => transaction.type === 'OUT',
       ),
     ).toHaveLength(1);
+  });
+
+  it('uses per-package quantities when deducting and restoring delivery stock', () => {
+    const project = createProject();
+    const packageRecord = createPackage(project.id, { num: 201 });
+    const item = createItem(packageRecord.id, { quantity: 50 });
+
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 3,
+      type: 'IN',
+      reference: 'DR-1',
+    });
+    expect(getStockOnHand(item.id)).toBe(150);
+
+    const delivery = createDelivery(project.id, [packageRecord.id], {
+      packageQuantities: { [packageRecord.id]: 2 },
+    });
+
+    expect(delivery.packageQuantities?.[packageRecord.id]).toBe(2);
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    const stockOut = getStockTransactions({
+      packageId: packageRecord.id,
+    }).filter((transaction) => transaction.type === 'OUT');
+    expect(stockOut).toHaveLength(1);
+    expect(stockOut[0]?.quantity).toBe(100);
+    expect(stockOut[0]?.packageCount).toBe(2);
+
+    expect(deleteDelivery(delivery.id)).toBe(true);
+    expect(getStockOnHand(item.id)).toBe(150);
+  });
+
+  it('reports package number and quantity instead of the first short item', () => {
+    const project = createProject();
+    const packageRecord = createPackage(project.id, { num: 201 });
+    const item = createItem(packageRecord.id, { quantity: 50 });
+
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 1,
+      type: 'IN',
+      reference: 'DR-1',
+    });
+
+    expect(() =>
+      createDelivery(project.id, [packageRecord.id], {
+        packageQuantities: { [packageRecord.id]: 2 },
+      }),
+    ).toThrow(
+      'Insufficient stock for Package #201. Need 2 packages, only 1 available.',
+    );
+
+    expect(getStockOnHand(item.id)).toBe(50);
+    expect(getDeliveries()).toHaveLength(0);
+  });
+
+  it('reports every short package before deducting any stock', () => {
+    const project = createProject();
+    const packageOne = createPackage(project.id, { num: 1 });
+    const packageTwo = createPackage(project.id, { num: 201 });
+    const itemOne = createItem(packageOne.id, { quantity: 10 });
+    const itemTwo = createItem(packageTwo.id, { quantity: 10 });
+
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageOne.id,
+      packageCount: 1,
+      type: 'IN',
+      reference: 'DR-1',
+    });
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageTwo.id,
+      packageCount: 1,
+      type: 'IN',
+      reference: 'DR-1',
+    });
+
+    expect(() =>
+      createDelivery(project.id, [packageOne.id, packageTwo.id], {
+        packageQuantities: {
+          [packageOne.id]: 2,
+          [packageTwo.id]: 2,
+        },
+      }),
+    ).toThrow(/Package #1 .*Package #201/);
+
+    expect(getStockOnHand(itemOne.id)).toBe(10);
+    expect(getStockOnHand(itemTwo.id)).toBe(10);
+    expect(getDeliveries()).toHaveLength(0);
+    expect(
+      getStockTransactions({ projectId: project.id }).filter(
+        (transaction) => transaction.type === 'OUT',
+      ),
+    ).toHaveLength(0);
   });
 
   it('blocks adding a delivery without enough package stock', () => {

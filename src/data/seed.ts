@@ -11,7 +11,7 @@ import { getCollection, nextId, saveCollection } from "./db";
 
 export const INITIAL_DATA_KEY = "pgd:seed:v1:baseline";
 const SEED_VERSION_KEY = "pgd:seed:v1:version";
-const SEED_VERSION = 5;
+const SEED_VERSION = 10;
 
 export interface SeedCollections {
   projects: Project[];
@@ -275,6 +275,7 @@ export const INITIAL_DATA: SeedCollections = {
       expectedDate: "2024-03-15",
       status: "Out for Delivery",
       packageIds: [6],
+      packageQuantities: { 6: 1 },
       qrCode: buildConfirmationUrl(1, "seed-token-1"),
       confirmationToken: "seed-token-1",
     },
@@ -284,12 +285,58 @@ export const INITIAL_DATA: SeedCollections = {
       deliveryNo: "DEL-03-002",
       expectedDate: "2024-04-01",
       status: "Pending",
-      packageIds: [7],
+      packageIds: [6, 7],
+      packageQuantities: { 6: 1, 7: 2 },
       qrCode: buildConfirmationUrl(2, "seed-token-2"),
       confirmationToken: "seed-token-2",
     },
   ],
-  stockTransactions: [],
+  stockTransactions: [
+    {
+      id: 1,
+      projectId: 3,
+      packageId: 6,
+      itemId: 10,
+      type: "IN",
+      quantity: 100,
+      packageCount: 1,
+      reference: "Demo stock - Package #1",
+      createdAt: "2024-03-16T08:00:00.000Z",
+    },
+    {
+      id: 2,
+      projectId: 3,
+      packageId: 6,
+      itemId: 11,
+      type: "IN",
+      quantity: 50,
+      packageCount: 1,
+      reference: "Demo stock - Package #1",
+      createdAt: "2024-03-16T08:00:00.000Z",
+    },
+    {
+      id: 3,
+      projectId: 3,
+      packageId: 7,
+      itemId: 12,
+      type: "IN",
+      quantity: 0,
+      packageCount: 1,
+      reference: "Demo stock - Package #201 (50%)",
+      createdAt: "2024-03-16T08:05:00.000Z",
+    },
+    {
+      id: 4,
+      projectId: 3,
+      packageId: 7,
+      itemId: 13,
+      type: "IN",
+      quantity: 0,
+      packageCount: 1,
+      reference: "Demo stock - Package #201 (50%)",
+      createdAt: "2024-03-16T08:05:00.000Z",
+    },
+  ],
 };
 
 // Records introduced in seed version 2. They are merged into existing
@@ -545,23 +592,247 @@ function migrateVersionFiveDeliveryStatuses(target: SeedCollections): boolean {
   return changed;
 }
 
+function migrateVersionSixDeliveryDetails(target: SeedCollections): boolean {
+  const projectThree = target.projects.find(
+    (project) => project.refNo === "DEP-2024-032",
+  );
+  if (!projectThree) return false;
+
+  const projectThreePackages = target.packages.filter(
+    (packageRecord) => packageRecord.projectId === projectThree.id,
+  );
+  const pkgOne = projectThreePackages.find((pkg) => pkg.num === 1);
+  const pkg201 = projectThreePackages.find((pkg) => pkg.num === 201);
+
+  let changed = false;
+
+  if (pkgOne && pkg201) {
+    target.deliveries = target.deliveries.map((delivery) => {
+      const isSeedDelivery =
+        delivery.confirmationToken === "seed-token-2" ||
+        delivery.deliveryNo === "DEL-03-002";
+      if (!isSeedDelivery) return delivery;
+
+      const packageIds = [pkgOne.id, pkg201.id];
+      const currentPackageIds = delivery.packageIds ?? [];
+      const samePackages =
+        currentPackageIds.length === packageIds.length &&
+        currentPackageIds.every((id, index) => id === packageIds[index]);
+      if (samePackages) return delivery;
+
+      changed = true;
+      return { ...delivery, packageIds };
+    });
+  }
+
+  const packageIdBySeedId = new Map<number, number | undefined>([
+    [6, pkgOne?.id],
+    [7, pkg201?.id],
+  ]);
+
+  for (const stock of INITIAL_DATA.stockTransactions) {
+    const packageId = packageIdBySeedId.get(stock.packageId);
+    if (!packageId) continue;
+
+    const seedItem = INITIAL_DATA.items.find((item) => item.id === stock.itemId);
+    if (!seedItem) continue;
+    const item = target.items.find(
+      (itemRecord) =>
+        itemRecord.packageId === packageId && itemRecord.name === seedItem.name,
+    );
+    if (!item) continue;
+
+    const exists = target.stockTransactions.some(
+      (transaction) =>
+        transaction.packageId === packageId &&
+        transaction.itemId === item.id &&
+        transaction.type === "IN" &&
+        transaction.reference === stock.reference,
+    );
+    if (exists) continue;
+
+    target.stockTransactions.push({
+      ...stock,
+      id: nextId(target.stockTransactions),
+      projectId: projectThree.id,
+      packageId,
+      itemId: item.id,
+    });
+    changed = true;
+  }
+
+  return changed;
+}
+
+function migrateVersionEightPackageQuantities(
+  target: SeedCollections,
+): boolean {
+  let changed = false;
+
+  target.deliveries = target.deliveries.map((delivery) => {
+    const packageIds = delivery.packageIds ?? [];
+    const existing = delivery.packageQuantities ?? {};
+    const packageQuantities: Record<number, number> = {};
+    let deliveryChanged = false;
+
+    for (const packageId of packageIds) {
+      const quantity = existing[packageId];
+      if (
+        typeof quantity === "number" &&
+        Number.isInteger(quantity) &&
+        quantity > 0
+      ) {
+        packageQuantities[packageId] = quantity;
+      } else {
+        packageQuantities[packageId] = 1;
+        deliveryChanged = true;
+      }
+    }
+
+    if (Object.keys(existing).length !== packageIds.length) {
+      deliveryChanged = true;
+    }
+    if (!deliveryChanged) return delivery;
+
+    changed = true;
+    return { ...delivery, packageQuantities };
+  });
+
+  return changed;
+}
+
+function migrateVersionNineDeliveryDemo(target: SeedCollections): boolean {
+  const projectThree = target.projects.find(
+    (project) => project.refNo === "DEP-2024-032",
+  );
+  if (!projectThree) return false;
+
+  const projectThreePackages = target.packages.filter(
+    (packageRecord) => packageRecord.projectId === projectThree.id,
+  );
+  const pkgOne = projectThreePackages.find((pkg) => pkg.num === 1);
+  const pkg201 = projectThreePackages.find((pkg) => pkg.num === 201);
+  if (!pkgOne || !pkg201) return false;
+
+  let changed = false;
+
+  target.deliveries = target.deliveries.map((delivery) => {
+    const isSeedDelivery =
+      delivery.confirmationToken === "seed-token-2" ||
+      delivery.deliveryNo === "DEL-03-002";
+    if (!isSeedDelivery) return delivery;
+
+    const packageIds = [pkgOne.id, pkg201.id];
+    const packageQuantities = { [pkgOne.id]: 1, [pkg201.id]: 2 };
+    const currentPackageIds = delivery.packageIds ?? [];
+    const samePackages =
+      currentPackageIds.length === packageIds.length &&
+      currentPackageIds.every((id, index) => id === packageIds[index]);
+    const sameQuantities = packageIds.every(
+      (packageId) =>
+        delivery.packageQuantities?.[packageId] === packageQuantities[packageId],
+    );
+    if (samePackages && sameQuantities) return delivery;
+
+    changed = true;
+    return { ...delivery, packageIds, packageQuantities };
+  });
+
+  const packageIdBySeedId = new Map<number, number>([
+    [6, pkgOne.id],
+    [7, pkg201.id],
+  ]);
+
+  for (const stock of INITIAL_DATA.stockTransactions) {
+    const packageId = packageIdBySeedId.get(stock.packageId);
+    if (!packageId) continue;
+
+    const seedItem = INITIAL_DATA.items.find((item) => item.id === stock.itemId);
+    if (!seedItem) continue;
+    const item = target.items.find(
+      (itemRecord) =>
+        itemRecord.packageId === packageId && itemRecord.name === seedItem.name,
+    );
+    if (!item) continue;
+
+    const existing = target.stockTransactions.find(
+      (transaction) =>
+        transaction.packageId === packageId &&
+        transaction.itemId === item.id &&
+        transaction.type === "IN" &&
+        transaction.reference === stock.reference,
+    );
+
+    if (existing) {
+      if (existing.quantity !== stock.quantity) {
+        existing.quantity = stock.quantity;
+        existing.packageCount = stock.packageCount;
+        changed = true;
+      }
+      continue;
+    }
+
+    target.stockTransactions.push({
+      ...stock,
+      id: nextId(target.stockTransactions),
+      projectId: projectThree.id,
+      packageId,
+      itemId: item.id,
+    });
+    changed = true;
+  }
+
+  return changed;
+}
+
+function migrateVersionTenPackage201ZeroStock(target: SeedCollections): boolean {
+  const projectThree = target.projects.find(
+    (project) => project.refNo === "DEP-2024-032",
+  );
+  if (!projectThree) return false;
+
+  const pkg201 = target.packages.find(
+    (packageRecord) =>
+      packageRecord.projectId === projectThree.id && packageRecord.num === 201,
+  );
+  if (!pkg201) return false;
+
+  let changed = false;
+
+  for (const transaction of target.stockTransactions) {
+    if (
+      transaction.packageId === pkg201.id &&
+      transaction.type === "IN" &&
+      (transaction.quantity !== 0 || transaction.packageCount !== 1)
+    ) {
+      transaction.quantity = 0;
+      transaction.packageCount = 1;
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 /**
  * Captures the dataset that existed when the app first ran as protected
  * initial data. Fresh browsers receive the demo dataset above. A baseline is
  * never overwritten, so logout can restore the original records.
  */
 export function ensureInitialData(): void {
-  const baseline = readBaseline();
+  let baseline = readBaseline();
   if (!baseline) {
     const current = readCurrentCollections();
-    const initial = hasAnyData(current) ? current : INITIAL_DATA;
-    writeBaseline(initial);
-
     if (!hasAnyData(current)) {
-      writeCollections(initial);
+      writeBaseline(INITIAL_DATA);
+      writeCollections(INITIAL_DATA);
+      writeSeedVersion();
+      return;
     }
-    writeSeedVersion();
-    return;
+
+    // Existing data predates the baseline: protect it, then migrate it below.
+    baseline = current;
+    writeBaseline(baseline);
   }
 
   const version = readSeedVersion();
@@ -594,6 +865,36 @@ export function ensureInitialData(): void {
       migrateVersionFiveDeliveryStatuses(baseline) || baselineChanged;
     currentChanged =
       migrateVersionFiveDeliveryStatuses(current) || currentChanged;
+  }
+
+  // Version 7 re-runs the v6 demo update for browsers that recorded v6
+  // before the baseline existed. The migration is idempotent.
+  if (version < 7) {
+    baselineChanged =
+      migrateVersionSixDeliveryDetails(baseline) || baselineChanged;
+    currentChanged =
+      migrateVersionSixDeliveryDetails(current) || currentChanged;
+  }
+
+  if (version < 8) {
+    baselineChanged =
+      migrateVersionEightPackageQuantities(baseline) || baselineChanged;
+    currentChanged =
+      migrateVersionEightPackageQuantities(current) || currentChanged;
+  }
+
+  if (version < 9) {
+    baselineChanged =
+      migrateVersionNineDeliveryDemo(baseline) || baselineChanged;
+    currentChanged =
+      migrateVersionNineDeliveryDemo(current) || currentChanged;
+  }
+
+  if (version < 10) {
+    baselineChanged =
+      migrateVersionTenPackage201ZeroStock(baseline) || baselineChanged;
+    currentChanged =
+      migrateVersionTenPackage201ZeroStock(current) || currentChanged;
   }
 
   if (baselineChanged) writeBaseline(baseline);

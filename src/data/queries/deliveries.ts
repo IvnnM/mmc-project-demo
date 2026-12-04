@@ -5,7 +5,10 @@ import { normalizeDelivery } from '../normalize';
 import { getItems } from './items';
 import { getPackageById } from './packages';
 import { getProjectById } from './projects';
-import { addPackageStockTransactions } from './stockTransactions';
+import {
+  addPackageStockTransactions,
+  validatePackageStockAvailability,
+} from './stockTransactions';
 
 const NEXT_DELIVERY_STATUS: Record<DeliveryStatus, DeliveryStatus | null> = {
   Pending: 'At Warehouse',
@@ -16,14 +19,21 @@ const NEXT_DELIVERY_STATUS: Record<DeliveryStatus, DeliveryStatus | null> = {
 
 /** Moves each package's item quantities between on-hand stock and the delivery. */
 function applyDeliveryStockMovement(delivery: Delivery, type: StockType): void {
-  for (const packageId of delivery.packageIds ?? []) {
-    const hasMovableItems = getItems({ packageId }).some((item) => item.quantity > 0);
-    if (!hasMovableItems) continue;
+  const requests = (delivery.packageIds ?? [])
+    .map((packageId) => ({
+      packageId,
+      packageCount: delivery.packageQuantities?.[packageId] ?? 1,
+    }))
+    .filter((request) =>
+      getItems({ packageId: request.packageId }).some((item) => item.quantity > 0),
+    );
 
+  if (type === 'OUT') validatePackageStockAvailability(requests);
+
+  for (const request of requests) {
     addPackageStockTransactions({
       projectId: delivery.projectId,
-      packageId,
-      packageCount: 1,
+      ...request,
       type,
       reference: `Delivery ${delivery.deliveryNo}`,
     });
@@ -40,6 +50,22 @@ export interface DeliveryInput {
   expectedDate: string;
   status?: DeliveryStatus;
   packageIds: number[];
+  packageQuantities?: Record<number, number>;
+}
+
+function normalizePackageQuantities(
+  packageIds: number[],
+  quantities?: Record<number, number>,
+): Record<number, number> {
+  const normalized: Record<number, number> = {};
+  for (const packageId of packageIds) {
+    const quantity = quantities?.[packageId];
+    normalized[packageId] =
+      typeof quantity === 'number' && Number.isInteger(quantity) && quantity > 0
+        ? quantity
+        : 1;
+  }
+  return normalized;
 }
 
 function validatePackageOwnership(projectId: number, packageIds: number[]): number[] {
@@ -83,6 +109,10 @@ export function addDelivery(input: DeliveryInput): Delivery {
     throw new Error('Project not found.');
   }
   const packageIds = validatePackageOwnership(input.projectId, input.packageIds);
+  const packageQuantities = normalizePackageQuantities(
+    packageIds,
+    input.packageQuantities,
+  );
   const deliveryNo = input.deliveryNo.trim();
   if (!deliveryNo) throw new Error('Delivery number is required.');
   if (!input.expectedDate) throw new Error('Expected date is required.');
@@ -98,6 +128,7 @@ export function addDelivery(input: DeliveryInput): Delivery {
       expectedDate: input.expectedDate,
       status: input.status ?? 'Pending',
       packageIds,
+      packageQuantities,
       qrCode: buildConfirmationUrl(id, confirmationToken),
       confirmationToken,
     };
@@ -127,6 +158,10 @@ export function updateDelivery(
       projectId,
       updates.packageIds ?? existing.packageIds,
     );
+    const packageQuantities = normalizePackageQuantities(
+      packageIds,
+      updates.packageQuantities ?? existing.packageQuantities,
+    );
     const deliveryNo = updates.deliveryNo?.trim() ?? existing.deliveryNo;
     if (!deliveryNo) throw new Error('Delivery number is required.');
     const expectedDate = updates.expectedDate ?? existing.expectedDate;
@@ -146,6 +181,7 @@ export function updateDelivery(
       expectedDate,
       status,
       packageIds,
+      packageQuantities,
       confirmedAt,
       qrCode: existing.qrCode,
       confirmationToken: existing.confirmationToken,

@@ -6,7 +6,13 @@ import {
   INITIAL_DATA_KEY,
   restoreInitialData,
 } from '../../src/data/seed';
-import type { Delivery, Item, Package, Project } from '../../src/types/entities';
+import type {
+  Delivery,
+  Item,
+  Package,
+  Project,
+  StockTransaction,
+} from '../../src/types/entities';
 import { installMemoryStorage } from './helpers';
 
 const existingProject: Project = {
@@ -34,6 +40,19 @@ describe('initial data baseline', () => {
     expect(getCollection('packages')).toHaveLength(7);
     expect(getCollection('items')).toHaveLength(13);
     expect(getCollection('deliveries')).toHaveLength(2);
+    const demoDelivery = getCollection<Delivery>('deliveries').find(
+      (delivery) => delivery.deliveryNo === 'DEL-03-002',
+    );
+    expect(demoDelivery?.packageIds).toEqual([6, 7]);
+    expect(demoDelivery?.packageQuantities).toEqual({ 6: 1, 7: 2 });
+    const stockTransactions = getCollection<StockTransaction>('stockTransactions');
+    expect(stockTransactions).toHaveLength(4);
+    expect(
+      stockTransactions
+        .filter((transaction) => transaction.packageId === 7)
+        .map((transaction) => transaction.quantity)
+        .sort((a, b) => a - b),
+    ).toEqual([0, 0]);
     expect(localStorage.getItem(INITIAL_DATA_KEY)).not.toBeNull();
 
     clearAllData();
@@ -161,7 +180,7 @@ describe('initial data baseline', () => {
         id: 2,
         projectId: 3,
         deliveryNo: 'DEL-03-002',
-        packageIds: [7],
+        packageIds: [6, 7],
       }),
     ]);
 
@@ -206,6 +225,152 @@ describe('initial data baseline', () => {
     const restored = getCollection<Package>('packages');
     expect(restored.find((pkg) => pkg.id === 4)?.num).toBe(2);
     expect(restored.find((pkg) => pkg.id === 7)?.num).toBe(201);
+  });
+
+  it('adds package #1 and demo stock to DEL-03-002', () => {
+    const v5Deliveries = INITIAL_DATA.deliveries.map((delivery) =>
+      delivery.deliveryNo === 'DEL-03-002'
+        ? { ...delivery, packageIds: [7] }
+        : delivery,
+    );
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', INITIAL_DATA.packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', v5Deliveries);
+    saveCollection('stockTransactions', []);
+    localStorage.setItem(
+      INITIAL_DATA_KEY,
+      JSON.stringify({
+        projects: INITIAL_DATA.projects,
+        packages: INITIAL_DATA.packages,
+        items: INITIAL_DATA.items,
+        deliveries: v5Deliveries,
+        stockTransactions: [],
+      }),
+    );
+    localStorage.setItem('pgd:seed:v1:version', '5');
+
+    ensureInitialData();
+
+    const delivery = getCollection<Delivery>('deliveries').find(
+      (record) => record.deliveryNo === 'DEL-03-002',
+    );
+    expect(delivery?.packageIds).toEqual([6, 7]);
+    expect(getCollection('stockTransactions')).toHaveLength(4);
+
+    ensureInitialData();
+    expect(getCollection('stockTransactions')).toHaveLength(4);
+  });
+
+  it('migrates existing data captured without a baseline', () => {
+    const oldDeliveries = INITIAL_DATA.deliveries.map((delivery) =>
+      delivery.deliveryNo === 'DEL-03-002'
+        ? { ...delivery, packageIds: [7] }
+        : delivery,
+    );
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', INITIAL_DATA.packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', oldDeliveries);
+    saveCollection('stockTransactions', []);
+    localStorage.setItem('pgd:seed:v1:version', '6');
+
+    ensureInitialData();
+
+    expect(localStorage.getItem(INITIAL_DATA_KEY)).not.toBeNull();
+    const delivery = getCollection<Delivery>('deliveries').find(
+      (record) => record.deliveryNo === 'DEL-03-002',
+    );
+    expect(delivery?.packageIds).toEqual([6, 7]);
+    expect(getCollection('stockTransactions')).toHaveLength(4);
+  });
+
+  it('backfills package quantities for existing deliveries', () => {
+    const legacyDeliveries = INITIAL_DATA.deliveries.map((delivery) =>
+      delivery.deliveryNo === 'DEL-03-001'
+        ? { ...delivery, packageQuantities: { 6: 3 } }
+        : { ...delivery, packageQuantities: undefined },
+    );
+
+    saveCollection('projects', INITIAL_DATA.projects);
+    saveCollection('packages', INITIAL_DATA.packages);
+    saveCollection('items', INITIAL_DATA.items);
+    saveCollection('deliveries', legacyDeliveries);
+    saveCollection('stockTransactions', []);
+    localStorage.setItem(
+      INITIAL_DATA_KEY,
+      JSON.stringify({
+        projects: INITIAL_DATA.projects,
+        packages: INITIAL_DATA.packages,
+        items: INITIAL_DATA.items,
+        deliveries: legacyDeliveries,
+        stockTransactions: [],
+      }),
+    );
+    localStorage.setItem('pgd:seed:v1:version', '7');
+
+    ensureInitialData();
+
+    const deliveries = getCollection<Delivery>('deliveries');
+    expect(
+      deliveries.find((delivery) => delivery.deliveryNo === 'DEL-03-001')
+        ?.packageQuantities,
+    ).toEqual({ 6: 3 });
+    expect(
+      deliveries.find((delivery) => delivery.deliveryNo === 'DEL-03-002')
+        ?.packageQuantities,
+    ).toEqual({ 6: 1, 7: 2 });
+  });
+
+  it('sets DEL-03-002 package #201 on-hand to zero', () => {
+    const oldDeliveries = INITIAL_DATA.deliveries.map((delivery) =>
+      delivery.deliveryNo === 'DEL-03-002'
+        ? { ...delivery, packageQuantities: { 6: 1, 7: 1 } }
+        : delivery,
+    );
+    const oldStock = INITIAL_DATA.stockTransactions.map((transaction) =>
+      transaction.packageId === 7
+        ? { ...transaction, quantity: 200 }
+        : transaction,
+    );
+    const baseline = {
+      projects: INITIAL_DATA.projects,
+      packages: INITIAL_DATA.packages,
+      items: INITIAL_DATA.items,
+      deliveries: oldDeliveries,
+      stockTransactions: oldStock,
+    };
+
+    saveCollection('projects', baseline.projects);
+    saveCollection('packages', baseline.packages);
+    saveCollection('items', baseline.items);
+    saveCollection('deliveries', baseline.deliveries);
+    saveCollection('stockTransactions', baseline.stockTransactions);
+    localStorage.setItem(INITIAL_DATA_KEY, JSON.stringify(baseline));
+    localStorage.setItem('pgd:seed:v1:version', '9');
+
+    ensureInitialData();
+
+    const delivery = getCollection<Delivery>('deliveries').find(
+      (record) => record.deliveryNo === 'DEL-03-002',
+    );
+    expect(delivery?.packageQuantities).toEqual({ 6: 1, 7: 1 });
+
+    const stockTransactions = getCollection<StockTransaction>('stockTransactions');
+    expect(
+      stockTransactions
+        .filter((transaction) => transaction.packageId === 7)
+        .map((transaction) => transaction.quantity)
+        .sort((a, b) => a - b),
+    ).toEqual([0, 0]);
+    expect(
+      stockTransactions
+        .filter((transaction) => transaction.packageId === 6)
+        .map((transaction) => transaction.quantity)
+        .sort((a, b) => a - b),
+    ).toEqual([50, 100]);
   });
 
   it('migrates legacy delivery statuses to the scan stages', () => {

@@ -208,7 +208,7 @@ export default function QrConfirmPage() {
                   : packages
                       .map(
                         (packageRecord) =>
-                          `#${packageRecord.num} (${packageRecord.width} × ${packageRecord.height} × ${packageRecord.length})`,
+                          `#${packageRecord.num} × ${delivery.packageQuantities?.[packageRecord.id] ?? 1} (${packageRecord.width} × ${packageRecord.height} × ${packageRecord.length})`,
                       )
                       .join(', ')}
               </dd>

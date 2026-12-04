@@ -248,6 +248,35 @@ test('manual package entry uses the displayed package number', async ({ page }) 
   await expect(page.getByRole('cell', { name: /Notebook/ })).toBeVisible();
 });
 
+test('add delivery uses per-package quantity and reports package shortages', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Deliveries' }).click();
+  await page.getByTestId('add-delivery').click();
+
+  const dialog = page.getByRole('dialog', { name: 'Add Delivery' });
+  await dialog
+    .getByLabel('Project')
+    .selectOption({ label: 'DEP-2024-032 · Pacyum Elementary Teaching Materials' });
+  await dialog.getByRole('checkbox', { name: /Package #201/ }).check();
+
+  const quantity = dialog.getByTestId('delivery-package-qty-7');
+  await expect(quantity).toHaveValue('1');
+  await quantity.fill('2');
+  await dialog.getByTestId('save-delivery').click();
+
+  await expect(
+    dialog.getByText(
+      'Insufficient stock for Package #201. Need 2 packages, only 0 available.',
+    ),
+  ).toBeVisible();
+});
+
 test('full flow: login, project, package, QR stock, delivery, and anonymous confirmation', async ({
   page,
   context,

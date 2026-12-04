@@ -51,6 +51,61 @@ export function getStockOnHand(itemId: number): number {
     );
 }
 
+export interface PackageStockRequest {
+  packageId: number;
+  packageCount: number;
+}
+
+function pluralPackages(count: number): string {
+  return count === 1 ? 'package' : 'packages';
+}
+
+function getAvailablePackageCount(packageId: number): number {
+  const items = getCollection<Item>('items').filter(
+    (item) => item.packageId === packageId && item.quantity > 0,
+  );
+  if (items.length === 0) return 0;
+
+  return Math.min(
+    ...items.map((item) =>
+      Math.floor(getStockOnHand(item.id) / item.quantity),
+    ),
+  );
+}
+
+/**
+ * Checks every package before anything is deducted, so one failed package
+ * does not hide the others.
+ */
+export function validatePackageStockAvailability(
+  requests: PackageStockRequest[],
+): void {
+  const shortages = requests.flatMap((request) => {
+    const packageRecord = getPackageById(request.packageId);
+    if (!packageRecord) return [];
+    const available = getAvailablePackageCount(packageRecord.id);
+    if (available >= request.packageCount) return [];
+    return [{ num: packageRecord.num, needed: request.packageCount, available }];
+  });
+
+  const [shortage] = shortages;
+  if (!shortage) return;
+
+  if (shortages.length === 1) {
+    throw new Error(
+      `Insufficient stock for Package #${shortage.num}. Need ${shortage.needed} ${pluralPackages(shortage.needed)}, only ${shortage.available} available.`,
+    );
+  }
+
+  const details = shortages
+    .map(
+      (shortage) =>
+        `Package #${shortage.num} (need ${shortage.needed} ${pluralPackages(shortage.needed)}, only ${shortage.available} available)`,
+    )
+    .join(' and ');
+  throw new Error(`Insufficient stock for ${details}.`);
+}
+
 export function addStockTransaction(input: StockTransactionInput): StockTransaction {
   if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
     throw new Error('Transaction quantity must be greater than zero.');
@@ -129,15 +184,10 @@ export function addPackageStockTransactions(
       throw new Error('This package has no item quantities to move.');
     }
 
-    for (const movement of movements) {
-      if (input.type === 'OUT') {
-        const onHand = getStockOnHand(movement.item.id);
-        if (onHand < movement.quantity) {
-          throw new Error(
-            `Insufficient stock for ${movement.item.name}. Need ${movement.quantity} ${movement.item.unit}, only ${onHand} available.`,
-          );
-        }
-      }
+    if (input.type === 'OUT') {
+      validatePackageStockAvailability([
+        { packageId: packageRecord.id, packageCount: input.packageCount },
+      ]);
     }
 
     const transactions = getCollection<StockTransaction>('stockTransactions');
