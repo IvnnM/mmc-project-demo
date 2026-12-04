@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { canAccess, canWrite, ROLE_OPTIONS, ROLES } from '../auth/roles';
 import { Modal } from '../components/Modal';
+import Tour from '../features/onboarding/Tour';
 import type { Role } from '../types/entities';
 
 const NAV_ITEMS = [
@@ -73,6 +74,14 @@ export default function Layout() {
             <button
               className="btn btn-outline-light btn-sm"
               type="button"
+              onClick={() => window.dispatchEvent(new Event('mmc-tour:restart'))}
+              data-testid="tour-help"
+            >
+              <i className="bi bi-question-circle me-1" /> Tour
+            </button>
+            <button
+              className="btn btn-outline-light btn-sm"
+              type="button"
               onClick={() => setShowLogoutConfirm(true)}
               data-testid="logout"
             >
@@ -85,6 +94,7 @@ export default function Layout() {
       <main className="flex-grow-1 py-4">
         <Outlet />
       </main>
+      <Tour />
 
       <footer className="border-top bg-white py-3">
         <div className="container-xxl d-flex flex-wrap justify-content-between gap-2 small text-muted">
