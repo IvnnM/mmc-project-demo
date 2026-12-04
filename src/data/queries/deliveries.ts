@@ -1,4 +1,4 @@
-import type { Delivery, DeliveryStatus, StockType } from '../../types/entities';
+import type { Delivery, DeliveryStatus } from '../../types/entities';
 import { buildConfirmationUrl, generateConfirmationToken } from '../../utils/qr';
 import { getCollection, nextId, runTransaction, saveCollection } from '../db';
 import { normalizeDelivery } from '../normalize';
@@ -11,22 +11,20 @@ import {
 } from './stockTransactions';
 
 const NEXT_DELIVERY_STATUS: Record<DeliveryStatus, DeliveryStatus | null> = {
-  Pending: 'At Warehouse',
-  'At Warehouse': 'Out for Delivery',
+  Pending: 'Out for Delivery',
   'Out for Delivery': 'Confirmed',
   Confirmed: null,
 };
 
 const STATUS_CONTRIBUTION: Record<DeliveryStatus, number> = {
   Pending: 0,
-  'At Warehouse': 1,
-  'Out for Delivery': 0,
-  Confirmed: 0,
+  'Out for Delivery': -1,
+  Confirmed: -1,
 };
 
 /**
  * Computes and posts the stock delta for a delivery status change.
- * On-hand contribution per package: Pending 0, At Warehouse +1, Out for Delivery 0, Confirmed 0.
+ * On-hand contribution per package: Pending 0, Out for Delivery -1, Confirmed -1.
  * Delta = (newContribution - oldContribution) * packageCount.
  * Positive delta -> IN, negative delta -> OUT.
  */

@@ -2,13 +2,13 @@ import type { Delivery, DeliveryStatus } from '../types/entities';
 
 const DELIVERY_STATUSES: readonly DeliveryStatus[] = [
   'Pending',
-  'At Warehouse',
   'Out for Delivery',
   'Confirmed',
 ];
 
 const LEGACY_DELIVERY_STATUSES: Record<string, DeliveryStatus> = {
-  'In Transit': 'At Warehouse',
+  'At Warehouse': 'Pending',
+  'In Transit': 'Pending',
   Delivered: 'Out for Delivery',
 };
 

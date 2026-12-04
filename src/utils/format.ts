@@ -39,7 +39,6 @@ export function statusBadgeClass(status: string): string {
   switch (status) {
     case 'Ongoing':
     case 'In Transit':
-    case 'At Warehouse':
       return 'text-bg-info';
     case 'Delivered':
     case 'Out for Delivery':

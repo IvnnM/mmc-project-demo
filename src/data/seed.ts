@@ -578,7 +578,7 @@ function migrateVersionFourPackageNumbers(target: SeedCollections): boolean {
 function migrateVersionFiveDeliveryStatuses(target: SeedCollections): boolean {
   let changed = false;
   const legacyStatuses: Record<string, DeliveryStatus> = {
-    "In Transit": "At Warehouse",
+    "In Transit": "Pending",
     Delivered: "Out for Delivery",
   };
 

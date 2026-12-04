@@ -24,12 +24,6 @@ const NEXT_STEP: Record<
   { next: DeliveryStatus; title: string; description: string; action: string }
 > = {
   Pending: {
-    next: 'At Warehouse',
-    title: 'Receive at Warehouse',
-    description: 'Confirm the package has arrived at the warehouse.',
-    action: 'Mark as At Warehouse',
-  },
-  'At Warehouse': {
     next: 'Out for Delivery',
     title: 'Dispatch for Delivery',
     description: 'Confirm the package is leaving the warehouse for delivery.',
@@ -45,9 +39,8 @@ const NEXT_STEP: Record<
 
 const STEP_NUMBER: Record<DeliveryStatus, number> = {
   Pending: 1,
-  'At Warehouse': 2,
-  'Out for Delivery': 3,
-  Confirmed: 3,
+  'Out for Delivery': 2,
+  Confirmed: 2,
 };
 
 export default function QrConfirmPage() {
@@ -237,7 +230,7 @@ export default function QrConfirmPage() {
             ) : step ? (
               <>
                 <h2 className="h6">
-                  Step {STEP_NUMBER[delivery.status]} of 3 · {step.title}
+                  Step {STEP_NUMBER[delivery.status]} of 2 · {step.title}
                 </h2>
                 <p className="text-muted small">{step.description}</p>
 

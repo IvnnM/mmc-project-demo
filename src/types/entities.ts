@@ -6,7 +6,6 @@ export type ProjectStatus = 'Pending' | 'Ongoing' | 'Delivered' | 'Completed' | 
 
 export type DeliveryStatus =
   | 'Pending'
-  | 'At Warehouse'
   | 'Out for Delivery'
   | 'Confirmed';
 
