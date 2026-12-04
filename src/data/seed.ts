@@ -906,3 +906,11 @@ export function ensureInitialData(): void {
 export function restoreInitialData(): void {
   writeCollections(readBaseline() ?? INITIAL_DATA);
 }
+
+/**
+ * Overwrites stored collections with the current INITIAL_DATA so edits to
+ * seed.ts are reflected after logout. Wipes any user-created records.
+ */
+export function reseedInitialData(): void {
+  writeCollections(INITIAL_DATA);
+}

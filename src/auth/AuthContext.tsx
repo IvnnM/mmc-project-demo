@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { clearAllData, getSession, setSession as persistSession } from '../data/db';
-import { restoreInitialData } from '../data/seed';
+import { reseedInitialData } from '../data/seed';
 import type { Role, Session } from '../types/entities';
 import { clearAllDrafts } from '../utils/drafts';
 import { authenticate, createSession, withRole } from './authService';
@@ -40,7 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     clearAllData();
     clearAllDrafts();
-    restoreInitialData();
+    reseedInitialData();
     setSessionState(null);
   }, []);
 
