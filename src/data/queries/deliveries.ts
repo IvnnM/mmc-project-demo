@@ -17,8 +17,29 @@ const NEXT_DELIVERY_STATUS: Record<DeliveryStatus, DeliveryStatus | null> = {
   Confirmed: null,
 };
 
-/** Moves each package's item quantities between on-hand stock and the delivery. */
-function applyDeliveryStockMovement(delivery: Delivery, type: StockType): void {
+const STATUS_CONTRIBUTION: Record<DeliveryStatus, number> = {
+  Pending: 0,
+  'At Warehouse': 1,
+  'Out for Delivery': 0,
+  Confirmed: 0,
+};
+
+/**
+ * Computes and posts the stock delta for a delivery status change.
+ * On-hand contribution per package: Pending 0, At Warehouse +1, Out for Delivery 0, Confirmed 0.
+ * Delta = (newContribution - oldContribution) * packageCount.
+ * Positive delta -> IN, negative delta -> OUT.
+ */
+function applyDeliveryStockForStatusChange(
+  delivery: Delivery,
+  oldStatus: DeliveryStatus,
+  newStatus: DeliveryStatus,
+): void {
+  const oldContribution = STATUS_CONTRIBUTION[oldStatus];
+  const newContribution = STATUS_CONTRIBUTION[newStatus];
+  const delta = newContribution - oldContribution;
+  if (delta === 0) return;
+
   const requests = (delivery.packageIds ?? [])
     .map((packageId) => ({
       packageId,
@@ -28,14 +49,14 @@ function applyDeliveryStockMovement(delivery: Delivery, type: StockType): void {
       getItems({ packageId: request.packageId }).some((item) => item.quantity > 0),
     );
 
-  if (type === 'OUT') validatePackageStockAvailability(requests);
+  if (delta < 0) validatePackageStockAvailability(requests);
 
   for (const request of requests) {
     addPackageStockTransactions({
       projectId: delivery.projectId,
       ...request,
-      type,
-      reference: `Delivery ${delivery.deliveryNo}`,
+      type: delta > 0 ? 'IN' : 'OUT',
+      reference: `Delivery ${delivery.deliveryNo} status ${oldStatus} → ${newStatus}`,
     });
   }
 }
@@ -133,9 +154,6 @@ export function addDelivery(input: DeliveryInput): Delivery {
       confirmationToken,
     };
 
-    applyDeliveryStockMovement(delivery, 'OUT');
-    delivery.stockDeductedAt = new Date().toISOString();
-
     saveCollection('deliveries', [...deliveries, delivery]);
     return delivery;
   });
@@ -203,6 +221,8 @@ export function updateDeliveryStatus(
     const existing = deliveries[index];
     if (!existing) return undefined;
 
+    applyDeliveryStockForStatusChange(existing, existing.status, status);
+
     const updated: Delivery = {
       ...existing,
       status,
@@ -242,6 +262,8 @@ export function advanceDelivery(
       throw new Error('A confirmation photo is required.');
     }
 
+    applyDeliveryStockForStatusChange(delivery, delivery.status, nextStatus);
+
     const updated: Delivery = {
       ...delivery,
       status: nextStatus,
@@ -261,9 +283,7 @@ export function deleteDelivery(id: number): boolean {
     const delivery = deliveries.find((record) => record.id === id);
     if (!delivery) return false;
 
-    if (delivery.stockDeductedAt) {
-      applyDeliveryStockMovement(delivery, 'IN');
-    }
+    applyDeliveryStockForStatusChange(delivery, delivery.status, 'Pending');
 
     saveCollection(
       'deliveries',

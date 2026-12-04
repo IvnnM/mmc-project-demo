@@ -220,7 +220,7 @@ describe('data queries', () => {
     );
   });
 
-  it('deducts package quantities from on-hand stock when a delivery is added', () => {
+  it('does not deduct stock when a delivery is created; stock moves on status change', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 50 });
@@ -236,28 +236,34 @@ describe('data queries', () => {
 
     const delivery = createDelivery(project.id, [packageRecord.id]);
 
-    expect(delivery.stockDeductedAt).toBeTruthy();
-    expect(getStockOnHand(item.id)).toBe(50);
+    // No stock change on creation (Pending)
+    expect(getStockOnHand(item.id)).toBe(100);
+    expect(getStockTransactions({ packageId: packageRecord.id }).filter((t) => t.type === 'OUT')).toHaveLength(0);
 
-    const stockOut = getStockTransactions({
-      packageId: packageRecord.id,
-      itemId: item.id,
-    }).filter((transaction) => transaction.type === 'OUT');
-    expect(stockOut).toHaveLength(1);
-    expect(stockOut[0]?.quantity).toBe(50);
-    expect(stockOut[0]?.packageCount).toBe(1);
-    expect(stockOut[0]?.reference).toContain(delivery.deliveryNo);
+    // At Warehouse -> IN
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(150);
+    const atWarehouseIn = getStockTransactions({ packageId: packageRecord.id })
+      .filter((t) => t.type === 'IN' && t.reference.includes(delivery.deliveryNo));
+    expect(atWarehouseIn).toHaveLength(1);
+    expect(atWarehouseIn[0]?.quantity).toBe(50);
 
+    // Out for Delivery -> OUT
     advanceDelivery(delivery.id, delivery.confirmationToken);
-    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(100);
+    const outForDeliveryOut = getStockTransactions({ packageId: packageRecord.id })
+      .filter((t) => t.type === 'OUT' && t.reference.includes(delivery.deliveryNo));
+    expect(outForDeliveryOut).toHaveLength(1);
+    expect(outForDeliveryOut[0]?.quantity).toBe(50);
+
+    // Confirmed -> no change
     const confirmed = advanceDelivery(
       delivery.id,
       delivery.confirmationToken,
       'data:image/png;base64,abc',
     );
-
     expect(confirmed.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(50);
+    expect(getStockOnHand(item.id)).toBe(100);
     expect(
       getStockTransactions({ packageId: packageRecord.id }).filter(
         (transaction) => transaction.type === 'OUT',
@@ -265,7 +271,7 @@ describe('data queries', () => {
     ).toHaveLength(1);
   });
 
-  it('uses per-package quantities when deducting and restoring delivery stock', () => {
+  it('uses per-package quantities when moving stock on status change', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id, { num: 201 });
     const item = createItem(packageRecord.id, { quantity: 50 });
@@ -284,24 +290,38 @@ describe('data queries', () => {
     });
 
     expect(delivery.packageQuantities?.[packageRecord.id]).toBe(2);
-    expect(getStockOnHand(item.id)).toBe(50);
+    // No stock change on creation
+    expect(getStockOnHand(item.id)).toBe(150);
 
-    const stockOut = getStockTransactions({
-      packageId: packageRecord.id,
-    }).filter((transaction) => transaction.type === 'OUT');
-    expect(stockOut).toHaveLength(1);
-    expect(stockOut[0]?.quantity).toBe(100);
-    expect(stockOut[0]?.packageCount).toBe(2);
+    // At Warehouse -> IN for 2 packages (100)
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(250);
+    const atWarehouseIn = getStockTransactions({ packageId: packageRecord.id })
+      .filter((t) => t.type === 'IN' && t.reference.includes(delivery.deliveryNo));
+    expect(atWarehouseIn).toHaveLength(1);
+    expect(atWarehouseIn[0]?.quantity).toBe(100);
+    expect(atWarehouseIn[0]?.packageCount).toBe(2);
 
+    // Out for Delivery -> OUT for 2 packages (100)
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(150);
+    const outForDeliveryOut = getStockTransactions({ packageId: packageRecord.id })
+      .filter((t) => t.type === 'OUT' && t.reference.includes(delivery.deliveryNo));
+    expect(outForDeliveryOut).toHaveLength(1);
+    expect(outForDeliveryOut[0]?.quantity).toBe(100);
+    expect(outForDeliveryOut[0]?.packageCount).toBe(2);
+
+    // Delete while at Out for Delivery -> no stock change (current contribution is 0)
     expect(deleteDelivery(delivery.id)).toBe(true);
     expect(getStockOnHand(item.id)).toBe(150);
   });
 
-  it('reports package number and quantity instead of the first short item', () => {
+  it('validates stock availability when moving from At Warehouse to Out for Delivery', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id, { num: 201 });
     const item = createItem(packageRecord.id, { quantity: 50 });
 
+    // Add 1 package worth of stock
     addPackageStockTransactions({
       projectId: project.id,
       packageId: packageRecord.id,
@@ -309,26 +329,57 @@ describe('data queries', () => {
       type: 'IN',
       reference: 'DR-1',
     });
+    expect(getStockOnHand(item.id)).toBe(50);
 
+    // Create delivery with 2 packages
+    const delivery = createDelivery(project.id, [packageRecord.id], {
+      packageQuantities: { [packageRecord.id]: 2 },
+    });
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    // Move to At Warehouse -> IN (adds 2 packages = 100)
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(150);
+
+    // Manually consume some stock (simulate another delivery going out)
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER',
+    });
+    expect(getStockOnHand(item.id)).toBe(100);
+
+    // Now try to move to Out for Delivery -> OUT (tries to remove 2 packages = 100)
+    // But only 100 available, which is exactly enough... wait, 100/50 = 2 packages available, need 2. Should succeed.
+    // Let me consume more stock.
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER2',
+    });
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    // Now only 50 on hand = 1 package available, but need 2 for Out for Delivery
     expect(() =>
-      createDelivery(project.id, [packageRecord.id], {
-        packageQuantities: { [packageRecord.id]: 2 },
-      }),
-    ).toThrow(
-      'Insufficient stock for Package #201. Need 2 packages, only 1 available.',
-    );
+      advanceDelivery(delivery.id, delivery.confirmationToken),
+    ).toThrow('Insufficient stock for Package #201. Need 2 packages, only 1 available.');
 
     expect(getStockOnHand(item.id)).toBe(50);
-    expect(getDeliveries()).toHaveLength(0);
+    expect(getDeliveries()).toHaveLength(1);
   });
 
-  it('reports every short package before deducting any stock', () => {
+  it('reports every short package when moving from At Warehouse to Out for Delivery', () => {
     const project = createProject();
     const packageOne = createPackage(project.id, { num: 1 });
     const packageTwo = createPackage(project.id, { num: 201 });
     const itemOne = createItem(packageOne.id, { quantity: 10 });
     const itemTwo = createItem(packageTwo.id, { quantity: 10 });
 
+    // Add 1 package worth of stock for each
     addPackageStockTransactions({
       projectId: project.id,
       packageId: packageOne.id,
@@ -343,41 +394,105 @@ describe('data queries', () => {
       type: 'IN',
       reference: 'DR-1',
     });
+    expect(getStockOnHand(itemOne.id)).toBe(10);
+    expect(getStockOnHand(itemTwo.id)).toBe(10);
 
+    // Creating delivery with 2 packages each should succeed (Pending = no stock check)
+    const delivery = createDelivery(project.id, [packageOne.id, packageTwo.id], {
+      packageQuantities: {
+        [packageOne.id]: 2,
+        [packageTwo.id]: 2,
+      },
+    });
+    expect(getDeliveries()).toHaveLength(1);
+
+    // Move to At Warehouse -> IN for both packages
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(itemOne.id)).toBe(30); // 10 + 20
+    expect(getStockOnHand(itemTwo.id)).toBe(30); // 10 + 20
+
+    // Consume stock for packageOne (simulate another delivery)
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageOne.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER',
+    });
+    expect(getStockOnHand(itemOne.id)).toBe(20); // Only 2 packages available now
+
+    // Consume stock for packageTwo
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageTwo.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER',
+    });
+    expect(getStockOnHand(itemTwo.id)).toBe(20); // Only 2 packages available now
+
+    // Now try Out for Delivery - needs 2 packages each, but only 2 available each... wait, 20/10 = 2 packages. Need 2. Should succeed.
+    // Let me consume one more each.
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageOne.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER2',
+    });
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageTwo.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER2',
+    });
+    expect(getStockOnHand(itemOne.id)).toBe(10); // Only 1 package available
+    expect(getStockOnHand(itemTwo.id)).toBe(10); // Only 1 package available
+
+    // Now Out for Delivery should fail for both packages
     expect(() =>
-      createDelivery(project.id, [packageOne.id, packageTwo.id], {
-        packageQuantities: {
-          [packageOne.id]: 2,
-          [packageTwo.id]: 2,
-        },
-      }),
+      advanceDelivery(delivery.id, delivery.confirmationToken),
     ).toThrow(/Package #1 .*Package #201/);
 
     expect(getStockOnHand(itemOne.id)).toBe(10);
     expect(getStockOnHand(itemTwo.id)).toBe(10);
-    expect(getDeliveries()).toHaveLength(0);
-    expect(
-      getStockTransactions({ projectId: project.id }).filter(
-        (transaction) => transaction.type === 'OUT',
-      ),
-    ).toHaveLength(0);
   });
 
-  it('blocks adding a delivery without enough package stock', () => {
+  it('blocks moving a delivery from At Warehouse to Out for Delivery without enough stock', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 40 });
 
-    expect(() => createDelivery(project.id, [packageRecord.id])).toThrow(
+    // Creating delivery should succeed (Pending = no stock check)
+    const delivery = createDelivery(project.id, [packageRecord.id]);
+    expect(getDeliveries()).toHaveLength(1);
+    expect(getStockOnHand(item.id)).toBe(0);
+
+    // Move to At Warehouse -> IN (should succeed, adds stock)
+    advanceDelivery(delivery.id, delivery.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(40);
+
+    // Consume the stock (simulate another delivery going out)
+    addPackageStockTransactions({
+      projectId: project.id,
+      packageId: packageRecord.id,
+      packageCount: 1,
+      type: 'OUT',
+      reference: 'OTHER',
+    });
+    expect(getStockOnHand(item.id)).toBe(0);
+
+    // Move to Out for Delivery -> OUT (should fail, no stock to remove)
+    expect(() => advanceDelivery(delivery.id, delivery.confirmationToken)).toThrow(
       /Insufficient/,
     );
 
-    expect(getDeliveries()).toHaveLength(0);
+    expect(getDeliveries()).toHaveLength(1);
     expect(getStockOnHand(item.id)).toBe(0);
-    expect(getStockTransactions({ packageId: packageRecord.id })).toHaveLength(0);
   });
 
-  it('does not adjust stock when a delivery status changes', () => {
+  it('adjusts stock when a delivery status changes to/from At Warehouse', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 30 });
@@ -390,23 +505,36 @@ describe('data queries', () => {
       reference: 'DR-2',
     });
     const delivery = createDelivery(project.id, [packageRecord.id]);
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(60);
 
+    // Pending -> Confirmed (no change)
     expect(updateDeliveryStatus(delivery.id, 'Confirmed')?.status).toBe('Confirmed');
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(60);
 
+    // Confirmed -> Out for Delivery (no change)
     expect(updateDeliveryStatus(delivery.id, 'Out for Delivery')?.status).toBe(
       'Out for Delivery',
     );
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(60);
 
+    // Out for Delivery -> At Warehouse (IN)
     expect(updateDeliveryStatus(delivery.id, 'At Warehouse')?.status).toBe(
       'At Warehouse',
     );
-    expect(getStockOnHand(item.id)).toBe(30);
+    expect(getStockOnHand(item.id)).toBe(90);
+
+    // At Warehouse -> Out for Delivery (OUT)
+    expect(updateDeliveryStatus(delivery.id, 'Out for Delivery')?.status).toBe(
+      'Out for Delivery',
+    );
+    expect(getStockOnHand(item.id)).toBe(60);
+
+    // Out for Delivery -> Pending (no change)
+    expect(updateDeliveryStatus(delivery.id, 'Pending')?.status).toBe('Pending');
+    expect(getStockOnHand(item.id)).toBe(60);
   });
 
-  it('restores stock when a delivery is deleted', () => {
+  it('reverses current contribution when a delivery is deleted', () => {
     const project = createProject();
     const packageRecord = createPackage(project.id);
     const item = createItem(packageRecord.id, { quantity: 50 });
@@ -418,11 +546,32 @@ describe('data queries', () => {
       type: 'IN',
       reference: 'DR-1',
     });
+    // Create delivery (Pending) - no stock change
     const delivery = createDelivery(project.id, [packageRecord.id]);
-    expect(getStockOnHand(item.id)).toBe(0);
+    expect(getStockOnHand(item.id)).toBe(50);
 
+    // Delete while Pending - no stock change
     expect(deleteDelivery(delivery.id)).toBe(true);
     expect(getDeliveries()).toHaveLength(0);
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    // Now test deleting while At Warehouse
+    const delivery2 = createDelivery(project.id, [packageRecord.id]);
+    // Move to At Warehouse - IN
+    advanceDelivery(delivery2.id, delivery2.confirmationToken);
+    expect(getStockOnHand(item.id)).toBe(100);
+
+    // Delete while At Warehouse - OUT (reverse contribution)
+    expect(deleteDelivery(delivery2.id)).toBe(true);
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    // Test deleting while Out for Delivery - no stock change (contribution is 0)
+    const delivery3 = createDelivery(project.id, [packageRecord.id]);
+    advanceDelivery(delivery3.id, delivery3.confirmationToken); // At Warehouse
+    advanceDelivery(delivery3.id, delivery3.confirmationToken); // Out for Delivery
+    expect(getStockOnHand(item.id)).toBe(50);
+
+    expect(deleteDelivery(delivery3.id)).toBe(true);
     expect(getStockOnHand(item.id)).toBe(50);
   });
 
@@ -600,7 +749,7 @@ describe('data queries', () => {
       packages: 1,
       items: 1,
       deliveries: 1,
-      stockTransactions: 2,
+      stockTransactions: 3,
       confirmationPhotos: 1,
     });
 
